@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="AI Smart Aquaponics Control Center — IoT telemetry analytics, Isolation Forest anomaly detection, Dissolved Oxygen prediction, and multi-pond behavioral clustering.">
+  <meta name="description" content="AI Smart Aquaponics Control Center — Full 13-view IoT telemetry, anomaly detection, Dissolved Oxygen regression, What-If simulator, and pond comparison platform.">
   <title>AI Aquaponics Control Center</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -17,7 +17,7 @@
 
   <div class="app-shell">
     <!-- Sidebar -->
-    <aside class="sidebar" aria-label="Dataset and view controls">
+    <aside class="sidebar" aria-label="Control center navigation and controls">
       <div class="brand-block">
         <span class="brand-icon" aria-hidden="true">🐟</span>
         <div>
@@ -27,11 +27,11 @@
       </div>
 
       <div class="sidebar-group">
-        <label for="dataset-select" class="sidebar-label">Active Monitoring Dataset</label>
+        <label for="dataset-select" class="sidebar-label">📂 Active Monitoring Dataset</label>
         <select id="dataset-select" class="select-input"></select>
       </div>
 
-      <div class="meta-pill-card" aria-label="Registry metadata">
+      <div class="meta-pill-card" aria-label="Model registry metadata">
         <div class="meta-row">
           <span>MODEL VERSION</span>
           <strong id="meta-model-ver" class="mono">—</strong>
@@ -41,41 +41,44 @@
           <strong id="meta-ds-ver" class="mono">—</strong>
         </div>
         <div class="meta-row">
-          <span>TOTAL RECORDS</span>
-          <strong id="meta-records" class="mono">—</strong>
-        </div>
-        <div class="meta-row">
-          <span>TELEMETRY MODE</span>
-          <strong class="status-live">● Precomputed ML</strong>
+          <span>INFERENCE STATUS</span>
+          <strong class="status-live">● Active</strong>
         </div>
       </div>
 
       <nav class="side-nav" aria-label="Control center sections">
-        <button type="button" class="nav-btn" data-view="overview" aria-current="page">
-          <span aria-hidden="true">🏠</span> Overview &amp; Health
-        </button>
-        <button type="button" class="nav-btn" data-view="telemetry">
-          <span aria-hidden="true">📡</span> Live Telemetry &amp; Anomalies
-        </button>
-        <button type="button" class="nav-btn" data-view="water">
-          <span aria-hidden="true">💧</span> Water Quality &amp; Nutrients
-        </button>
-        <button type="button" class="nav-btn" data-view="ml">
-          <span aria-hidden="true">🤖</span> ML Intelligence &amp; DO
-        </button>
-        <button type="button" class="nav-btn" data-view="clusters">
-          <span aria-hidden="true">🏊</span> Pond Behavioral Clusters
-        </button>
-        <button type="button" class="nav-btn" data-view="simulator">
-          <span aria-hidden="true">🧪</span> What-If Risk Simulator
-        </button>
+        <button type="button" class="nav-btn" data-view="overview" aria-current="page">🏠 Overview</button>
+        <button type="button" class="nav-btn" data-view="live">📡 Live Monitoring</button>
+        <button type="button" class="nav-btn" data-view="water">💧 Water Quality</button>
+        <button type="button" class="nav-btn" data-view="plant">🌱 Plant &amp; Nutrient Health</button>
+        <button type="button" class="nav-btn" data-view="ai">🤖 AI Intelligence</button>
+        <button type="button" class="nav-btn" data-view="predictions">📈 Predictions</button>
+        <button type="button" class="nav-btn" data-view="anomaly">🔍 Anomaly Explorer</button>
+        <button type="button" class="nav-btn" data-view="simulator">🧪 What-If Simulator</button>
+        <button type="button" class="nav-btn" data-view="explorer">📊 Dataset Explorer</button>
+        <button type="button" class="nav-btn" data-view="modelcenter">🧠 Model Center</button>
+        <button type="button" class="nav-btn" data-view="comparison">🏊 Pond Comparison</button>
+        <button type="button" class="nav-btn" data-view="quality">🧹 Data Quality</button>
+        <button type="button" class="nav-btn" data-view="settings">⚙️ System &amp; Settings</button>
       </nav>
+
+      <div class="toggle-group" aria-label="Presentation controls">
+        <div class="sidebar-label">🎛️ Presentation Controls</div>
+        <label class="switch-row">
+          <input type="checkbox" id="toggle-presentation">
+          <span>🎤 Presentation Mode</span>
+        </label>
+        <label class="switch-row">
+          <input type="checkbox" id="toggle-explanation" checked>
+          <span>🎓 Project Explanation Mode</span>
+        </label>
+      </div>
 
       <div class="sidebar-footer">
         <a href="https://github.com/saisidarth/smart-aquaponics-ai" target="_blank" rel="noopener noreferrer" class="repo-link">
-          View Source &amp; Streamlit App on GitHub ↗
+          GitHub Repository ↗
         </a>
-        <p class="footer-note">Powered by real IoT sensor logs &amp; serialized scikit-learn models.</p>
+        <p class="footer-note">Smart Aquaponics System • Full Control Center</p>
       </div>
     </aside>
 
@@ -85,34 +88,70 @@
       <header class="control-header">
         <div class="header-top">
           <div>
-            <h1>AI Smart Aquaponics Control Center</h1>
-            <p id="header-subtitle">Loading multi-pond IoT telemetry and ML inference state...</p>
+            <h1>
+              <span>🐟 AI AQUAPONICS</span>
+              <span class="header-chip">Smart Monitoring &amp; Intelligence Platform</span>
+            </h1>
+            <p>Soil-free closed-loop aquaculture + hydroponic telemetry, persistent machine learning, and decision intelligence</p>
           </div>
-          <div id="header-status-badge" class="health-pill">INITIALIZING</div>
+          <div class="header-status-box">
+            <div class="header-status-pill" id="header-status-pill">
+              <span class="telemetry-dot dot-healthy" id="header-status-dot" aria-hidden="true"></span>
+              <span id="header-status-text">SYSTEM INITIALIZING</span>
+            </div>
+            <div class="header-score-sub">Health Score: <strong id="header-score-num" class="mono">—</strong></div>
+          </div>
         </div>
         <div class="telemetry-micro-bar">
-          <div class="telemetry-item">
-            <span class="telemetry-dot dot-healthy" aria-hidden="true"></span>
-            <span>Active Dataset: <strong id="micro-dataset">—</strong></span>
-          </div>
-          <div class="telemetry-item">
-            <span>Window: <strong id="micro-window" class="mono">—</strong></span>
-          </div>
-          <div class="telemetry-item">
-            <span>Anomaly Rate: <strong id="micro-anomaly" class="mono">—</strong></span>
-          </div>
-          <div class="telemetry-item">
-            <span>Data Quality: <strong id="micro-dq" class="mono">—</strong></span>
-          </div>
+          <div class="telemetry-item"><span>DATA SOURCE:</span> <strong id="micro-source">Historical IoT Dataset</strong></div>
+          <div class="telemetry-item"><span>ACTIVE DATASET:</span> <strong id="micro-dataset" class="accent-cyan">—</strong></div>
+          <div class="telemetry-item"><span>TOTAL OBSERVATIONS:</span> <strong id="micro-obs" class="mono">—</strong></div>
+          <div class="telemetry-item"><span>RANGE:</span> <strong id="micro-range" class="mono">—</strong></div>
+          <div class="telemetry-item"><span>MODEL VERSION:</span> <strong id="micro-model" class="mono accent-purple">—</strong></div>
+        </div>
+        <div class="telemetry-health-dots">
+          <div class="telemetry-item"><span class="telemetry-dot dot-healthy"></span> Data Pipeline: <strong id="dot-pipeline">Healthy</strong></div>
+          <div class="telemetry-item"><span class="telemetry-dot dot-healthy"></span> ML Models: <strong id="dot-models">Healthy (4 Models Loaded)</strong></div>
+          <div class="telemetry-item"><span class="telemetry-dot" id="dot-dq-indicator"></span> Data Quality: <strong id="dot-dq">—</strong></div>
+          <div class="telemetry-item"><span class="telemetry-dot" id="dot-mon-indicator"></span> Monitoring: <strong id="dot-mon">—</strong></div>
         </div>
       </header>
 
       <div id="loading-banner" class="loading-banner" role="status">
-        Loading verified IoT pond telemetry snapshot...
+        Loading verified multi-pond telemetry and ML snapshot...
       </div>
 
-      <!-- VIEW 1: Overview & Health -->
-      <section id="view-overview" class="view-section" aria-label="Overview and system health">
+      <!-- SECTION 0: PRESENTATION MODE -->
+      <section id="view-presentation" class="view-section" hidden aria-label="Executive presentation mode">
+        <div class="pres-banner">
+          <div>
+            <h2>🎤 EXECUTIVE PROJECT PRESENTATION MODE</h2>
+            <p>Projector-optimized review view highlighting the 6 core pillars of the Smart Aquaponics AI platform.</p>
+          </div>
+          <span class="pres-badge">REVIEW-1 READY</span>
+        </div>
+        <div class="two-col-grid">
+          <div class="ctrl-card">
+            <h3>1. System Health &amp; Telemetry Status</h3>
+            <div id="pres-health-ring" class="ring-wrap"></div>
+            <h3>2. Water Quality Status Cockpit</h3>
+            <div id="pres-cockpit" class="mini-stat-grid"></div>
+            <h3>3. AI Anomaly Detection (Isolation Forest)</h3>
+            <div id="pres-anomaly" class="mini-stat-grid"></div>
+          </div>
+          <div class="ctrl-card">
+            <h3>4. AI Prediction (Dissolved Oxygen Regressor)</h3>
+            <div id="pres-do" class="mini-stat-grid"></div>
+            <h3>5. Nutrient &amp; Soil-Free Root-Zone Health</h3>
+            <div id="pres-nutrient" class="mini-stat-grid"></div>
+            <h3>6. Dynamic AI Diagnosis</h3>
+            <div id="pres-diagnosis" class="info-box"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 1: OVERVIEW -->
+      <section id="view-overview" class="view-section" aria-label="Control center overview">
         <div class="grid-hero">
           <article class="ctrl-card health-ring-card">
             <div class="card-header-row">
@@ -133,144 +172,290 @@
             <div id="health-breakdown" class="breakdown-list"></div>
           </article>
 
-          <article class="ctrl-card narrative-card">
-            <div class="card-header-row">
-              <h2>Operational Intelligence &amp; Insights</h2>
-              <span class="mono muted-label">CV + Threshold + ML Grounded</span>
-            </div>
-
-            <div class="tabs-shell">
-              <div role="tablist" aria-label="Insight categories" class="tablist">
-                <button type="button" role="tab" id="tab-summary" aria-selected="true" class="tab-btn">What Is Happening Now</button>
-                <button type="button" role="tab" id="tab-alerts" aria-selected="false" class="tab-btn">System Alerts</button>
-                <button type="button" role="tab" id="tab-nlg" aria-selected="false" class="tab-btn">NLG Stability Insights</button>
+          <article class="ctrl-card ai-summary-card">
+            <h2 class="eyebrow">🤖 AI SYSTEM SUMMARY &amp; DIAGNOSIS</h2>
+            <p id="ov-summary-text" class="summary-quote">—</p>
+            <div class="summary-meta-grid">
+              <div>
+                <div class="meta-label">Top Operational Concern</div>
+                <div id="ov-top-concern" class="meta-val">—</div>
               </div>
-
-              <div role="tabpanel" id="panel-summary" aria-labelledby="tab-summary" tabindex="0">
-                <div class="panel-inner">
-                  <div id="narrative-content" class="narrative-stack"></div>
-                </div>
+              <div>
+                <div class="meta-label">Telemetry Confidence</div>
+                <div id="ov-confidence" class="meta-val accent-teal">—</div>
               </div>
-              <div role="tabpanel" id="panel-alerts" aria-labelledby="tab-alerts" hidden="until-found">
-                <div class="panel-inner">
-                  <div id="alerts-content" class="alerts-stack"></div>
-                </div>
-              </div>
-              <div role="tabpanel" id="panel-nlg" aria-labelledby="tab-nlg" hidden="until-found">
-                <div class="panel-inner">
-                  <div id="nlg-content" class="alerts-stack"></div>
-                </div>
+              <div>
+                <div class="meta-label">Recommended Attention</div>
+                <div id="ov-recommended" class="meta-val">—</div>
               </div>
             </div>
           </article>
         </div>
 
-        <h2 class="section-heading">Core Sensor Telemetry</h2>
-        <div id="kpi-grid" class="kpi-grid"></div>
-      </section>
+        <details class="edu-callout" data-edu>
+          <summary>🎓 Why does this matter? — System Health &amp; AI Diagnosis</summary>
+          <div class="edu-body">
+            The System Health Score is weighted from <strong>Water Quality Compliance (40%)</strong>, <strong>Sensor Stability via CV (20%)</strong>, <strong>Isolation Forest Anomaly Penalties (25%)</strong>, and <strong>Data Completeness &amp; Validity (15%)</strong>.
+          </div>
+        </details>
 
-      <!-- VIEW 2: Live Telemetry & Anomalies -->
-      <section id="view-telemetry" class="view-section" hidden aria-label="Live telemetry and anomalies">
+        <h2 class="section-heading">📡 Real-Time Parameter Telemetry Cards</h2>
+        <div id="kpi-grid" class="six-kpi-grid"></div>
+
+        <div class="two-col-grid wide-left">
+          <article class="ctrl-card">
+            <div class="toolbar-row">
+              <h2>📈 Primary Telemetry Trend &amp; Operating Envelopes</h2>
+              <select id="ov-stream-select" class="select-input compact" aria-label="Select overview telemetry stream"></select>
+            </div>
+            <div id="chart-overview-trend" class="plotly-box"></div>
+          </article>
+
+          <article class="ctrl-card">
+            <h2>💡 AI Intelligence Digest</h2>
+            <div id="ov-digest-stack" class="digest-stack"></div>
+          </article>
+        </div>
+
         <article class="ctrl-card">
           <div class="toolbar-row">
             <div>
-              <h2>Sensor Time-Series &amp; Isolation Forest Anomalies</h2>
-              <p class="muted-text">Shaded green region marks the biological safe band; red markers denote Isolation Forest multivariate outliers.</p>
+              <h2>🚨 Centralized Operational Alert Center</h2>
+              <p class="muted-text">Filters live alerts by biological threshold excursions and unsupervised ML anomaly detections.</p>
             </div>
-            <div class="control-inline">
-              <label for="param-select" class="inline-label">Parameter</label>
-              <select id="param-select" class="select-input compact"></select>
+            <div class="filter-pills" role="group" aria-label="Filter alerts by severity">
+              <button type="button" class="pill-filter active" data-alert-filter="ALL">All</button>
+              <button type="button" class="pill-filter" data-alert-filter="CRITICAL">Critical</button>
+              <button type="button" class="pill-filter" data-alert-filter="WARNING">Warning</button>
+              <button type="button" class="pill-filter" data-alert-filter="NORMAL">Normal</button>
             </div>
           </div>
-          <div id="chart-timeseries" class="plotly-box"></div>
+          <div id="ov-alerts-list" class="alerts-stack"></div>
         </article>
-
-        <div class="two-col-grid">
-          <article class="ctrl-card">
-            <h3>Dataset Anomaly Summary</h3>
-            <div id="anomaly-kpi-row" class="mini-stat-grid"></div>
-          </article>
-          <article class="ctrl-card">
-            <h3>Data Sanitization &amp; Integrity Audit</h3>
-            <div id="dq-kpi-row" class="mini-stat-grid"></div>
-          </article>
-        </div>
       </section>
 
-      <!-- VIEW 3: Water Quality & Nutrients -->
-      <section id="view-water" class="view-section" hidden aria-label="Water quality and nutrient health">
-        <div class="two-col-grid">
-          <article class="ctrl-card">
-            <h2>Hydroponic Root-Zone Nutrient Balance</h2>
-            <div id="nutrient-card-body"></div>
-          </article>
-          <article class="ctrl-card">
-            <h2>Compliance Distribution by Parameter</h2>
-            <div id="chart-compliance" class="plotly-box short"></div>
-          </article>
-        </div>
+      <!-- SECTION 2: LIVE MONITORING -->
+      <section id="view-live" class="view-section" hidden aria-label="Live monitoring console">
+        <article class="ctrl-card">
+          <div class="toolbar-row">
+            <div>
+              <h2>📡 Live IoT Telemetry Monitoring Console</h2>
+              <p class="muted-text">High-frequency time-series telemetry with real-time biological safety bands, warning margins, and window selection.</p>
+            </div>
+            <div class="control-inline wrap">
+              <select id="live-param-select" class="select-input compact" aria-label="Select telemetry sensor"></select>
+              <select id="live-window-select" class="select-input compact" aria-label="Select observation window">
+                <option value="Last 24 observations">Last 24 observations</option>
+                <option value="Last 7 days">Last 7 days</option>
+                <option value="Last 30 days">Last 30 days</option>
+                <option value="All data" selected>All data</option>
+              </select>
+            </div>
+          </div>
+          <div id="live-metrics-row" class="mini-stat-grid"></div>
+          <div id="chart-live-ts" class="plotly-box"></div>
+          <details class="edu-callout" data-edu>
+            <summary>🎓 Why does this matter? — Parameter Role &amp; Safe Bounds</summary>
+            <div id="live-edu-body" class="edu-body"></div>
+          </details>
+          <details class="inspector-details">
+            <summary id="oor-summary-label">⚠️ Inspect Out-of-Range Observations</summary>
+            <div tabindex="0" role="region" aria-label="Out of range observations" class="table-wrapper">
+              <table id="oor-table">
+                <thead id="oor-thead"></thead>
+                <tbody id="oor-tbody"></tbody>
+              </table>
+            </div>
+          </details>
+        </article>
+      </section>
+
+      <!-- SECTION 3: WATER QUALITY -->
+      <section id="view-water" class="view-section" hidden aria-label="Water quality cockpit">
+        <article class="ctrl-card">
+          <h2>💧 Water Quality Status Cockpit</h2>
+          <p class="muted-text">Central command matrix evaluating multi-parameter chemical balance, threshold compliance, and cross-coupling.</p>
+          <div id="wq-cockpit-grid" class="three-col-grid"></div>
+        </article>
 
         <article class="ctrl-card">
-          <h2 id="compliance-table-caption">Biological Threshold Compliance Audit</h2>
-          <div tabindex="0" role="region" aria-labelledby="compliance-table-caption" class="table-wrapper">
-            <table id="compliance-table">
+          <h2 id="wq-matrix-caption">📋 Threshold Compliance Matrix</h2>
+          <div tabindex="0" role="region" aria-labelledby="wq-matrix-caption" class="table-wrapper">
+            <table>
               <thead>
                 <tr>
                   <th>Parameter</th>
-                  <th>Safe Bounds</th>
-                  <th>Mean ± Std</th>
-                  <th>CV</th>
+                  <th>Safe Range</th>
+                  <th>Latest Value</th>
+                  <th>Status</th>
                   <th>Normal</th>
                   <th>Warning</th>
                   <th>Critical</th>
                   <th>Violation %</th>
                 </tr>
               </thead>
-              <tbody id="compliance-tbody"></tbody>
+              <tbody id="wq-matrix-tbody"></tbody>
+            </table>
+          </div>
+        </article>
+
+        <div class="two-col-grid">
+          <article class="ctrl-card">
+            <div class="toolbar-row">
+              <h2>🔄 Biochemical Parameter Pair</h2>
+              <select id="wq-pair-select" class="select-input compact" aria-label="Select biochemical scatter pair">
+                <option value="pH vs DO">pH vs DO</option>
+                <option value="Temperature vs DO">Temperature vs DO</option>
+                <option value="Ammonia vs Nitrate">Ammonia vs Nitrate</option>
+                <option value="Temperature vs Ammonia">Temperature vs Ammonia</option>
+              </select>
+            </div>
+            <div id="chart-wq-pair" class="plotly-box"></div>
+          </article>
+          <article class="ctrl-card">
+            <h2>🌡️ Multi-Sensor Correlation Heatmap</h2>
+            <div id="chart-wq-heatmap" class="plotly-box"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- SECTION 4: PLANT & NUTRIENT HEALTH -->
+      <section id="view-plant" class="view-section" hidden aria-label="Plant and nutrient health">
+        <div class="info-banner">
+          ℹ️ <strong>Closed-Loop Soil-Free Aquaponics Notice:</strong> Because aquaponics is soil-free, plant health is evaluated through nutrient availability, bacterial nitrification efficiency, and root-zone water conditions.
+        </div>
+
+        <div class="grid-hero">
+          <article class="ctrl-card center-card">
+            <div class="meta-label">Nutrient Balance Score</div>
+            <div id="plant-score-big" class="big-score mono">—</div>
+            <div id="plant-score-label" class="score-sub">—</div>
+            <div class="muted-label">Ratio (NO₃ : NH₃): <strong id="plant-ratio" class="mono">—</strong></div>
+          </article>
+          <div id="plant-indicators-grid" class="two-col-grid compact-grid"></div>
+        </div>
+
+        <article class="ctrl-card">
+          <h2>📈 Nitrate vs Ammonia Dynamic Balance Timeline</h2>
+          <div id="chart-nutrient-dual" class="plotly-box"></div>
+          <details class="edu-callout" data-edu>
+            <summary>🎓 Why does this matter? — The Nitrogen Cycle in Soil-Free Aquaponics</summary>
+            <div class="edu-body">
+              1. Fish excrete toxic <strong>Ammonia (NH₃/NH₄⁺)</strong>.<br>
+              2. <em>Nitrosomonas</em> bacteria oxidize Ammonia into Nitrite (NO₂⁻).<br>
+              3. <em>Nitrobacter</em> bacteria convert Nitrite into benign <strong>Nitrate (NO₃⁻)</strong>.<br>
+              4. Plant roots absorb Nitrate as fertilizer, purifying recirculated water for fish tanks.
+            </div>
+          </details>
+        </article>
+      </section>
+
+      <!-- SECTION 5: AI INTELLIGENCE -->
+      <section id="view-ai" class="view-section" hidden aria-label="AI intelligence center">
+        <div id="ai-model-cards" class="four-col-grid"></div>
+        <article class="ctrl-card">
+          <h2>⚡ How the AI Works — End-to-End Intelligence Pipeline</h2>
+          <div class="pipeline-row">
+            <div class="pipeline-node"><span>📡</span><strong>1. IoT Telemetry</strong><small>Sensors &amp; Timestamps</small></div>
+            <div class="pipeline-node"><span>🧹</span><strong>2. Preprocessing</strong><small>Cleaning &amp; Dedup</small></div>
+            <div class="pipeline-node"><span>⚙️</span><strong>3. Feature Eng</strong><small>StandardScaler</small></div>
+            <div class="pipeline-node"><span>🧠</span><strong>4. AI Models</strong><small>Ensemble &amp; Trees</small></div>
+            <div class="pipeline-node"><span>🔮</span><strong>5. Predictions</strong><small>Inference Engine</small></div>
+            <div class="pipeline-node"><span>🚨</span><strong>6. Alerts &amp; Insights</strong><small>Decision Support</small></div>
+          </div>
+          <div class="info-box">
+            <strong>Persistent Zero-Retraining Inference Architecture</strong>
+            <span>Models execute strictly against saved <code>joblib</code> weights and <code>StandardScaler</code> statistics from <code>models/model_registry.json</code>, separating live monitoring inference from intentional dataset-versioned retraining.</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- SECTION 6: PREDICTIONS (DO REGRESSOR) -->
+      <section id="view-predictions" class="view-section" hidden aria-label="Dissolved oxygen prediction center">
+        <div id="do-metrics-row" class="mini-stat-grid"></div>
+        <div class="two-col-grid">
+          <article class="ctrl-card">
+            <h2>🔮 Actual vs Predicted Dissolved Oxygen</h2>
+            <div id="chart-do-scatter" class="plotly-box"></div>
+          </article>
+          <article class="ctrl-card">
+            <h2>📊 Prediction Residual Distribution</h2>
+            <div id="chart-do-residuals" class="plotly-box"></div>
+          </article>
+        </div>
+        <details class="edu-callout" data-edu>
+          <summary>🎓 Why does this matter? — Regression Metrics &amp; Soft-Sensor DO</summary>
+          <div class="edu-body">
+            Physical optical Dissolved Oxygen probes are expensive and prone to biofouling. Training a <code>RandomForestRegressor</code> on auxiliary water parameters (Temperature, pH, Turbidity, Ammonia, Nitrate) provides a continuous virtual soft-sensor backup.
+          </div>
+        </details>
+        <article class="ctrl-card">
+          <h2 id="do-table-caption">🔍 Sample Actual vs Predicted Telemetry Table</h2>
+          <div tabindex="0" role="region" aria-labelledby="do-table-caption" class="table-wrapper">
+            <table>
+              <thead id="do-thead"></thead>
+              <tbody id="do-tbody"></tbody>
             </table>
           </div>
         </article>
       </section>
 
-      <!-- VIEW 4: ML Intelligence & DO -->
-      <section id="view-ml" class="view-section" hidden aria-label="Machine learning intelligence">
-        <div id="ml-scorecards" class="kpi-grid"></div>
-
-        <div class="two-col-grid">
-          <article class="ctrl-card">
-            <h2>Dissolved Oxygen Prediction (RandomForestRegressor)</h2>
-            <p class="muted-text">250 real test samples predicted from Temperature, pH, Turbidity, Ammonia, and Nitrate (DO excluded from inputs).</p>
-            <div id="chart-do-scatter" class="plotly-box"></div>
-          </article>
-          <article class="ctrl-card">
-            <h2>Model Feature Importances</h2>
-            <p class="muted-text">Relative Gini / variance-reduction importance from serialized Random Forest models.</p>
-            <div id="chart-feature-importance" class="plotly-box"></div>
-          </article>
-        </div>
-      </section>
-
-      <!-- VIEW 5: Pond Behavioral Clusters -->
-      <section id="view-clusters" class="view-section" hidden aria-label="Pond behavioral clusters">
+      <!-- SECTION 7: ANOMALY EXPLORER -->
+      <section id="view-anomaly" class="view-section" hidden aria-label="Unsupervised anomaly explorer">
+        <div id="anom-metrics-row" class="mini-stat-grid"></div>
         <article class="ctrl-card">
-          <div class="card-header-row">
-            <div>
-              <h2>KMeans Multi-Pond Behavioral Cohorts (2D PCA Projection)</h2>
-              <p id="cluster-subtitle" class="muted-text">Grouping 12 aquaponic ponds across multivariate mean sensor profiles.</p>
-            </div>
+          <div class="toolbar-row">
+            <h2>📊 Anomaly Timeline Visualization</h2>
+            <select id="anom-param-select" class="select-input compact" aria-label="Select anomaly timeline parameter"></select>
           </div>
-          <div id="chart-clusters" class="plotly-box"></div>
+          <div id="chart-anom-timeline" class="plotly-box"></div>
         </article>
 
-        <div id="cluster-cards-grid" class="three-col-grid"></div>
+        <article class="ctrl-card">
+          <div class="toolbar-row">
+            <div>
+              <h2>🎯 Interactive Anomaly Observation Inspector</h2>
+              <p class="muted-text">Inspect flagged anomalies, expected biological bounds, and Z-score root-cause drivers.</p>
+            </div>
+            <select id="anom-obs-select" class="select-input compact" aria-label="Select anomaly observation"></select>
+          </div>
+          <div class="two-col-grid">
+            <div>
+              <div id="anom-obs-card" class="info-box critical"></div>
+              <div tabindex="0" role="region" aria-label="Selected anomaly parameter breakdown" class="table-wrapper">
+                <table>
+                  <thead>
+                    <tr><th>Parameter</th><th>Observed</th><th>Expected Safe</th><th>Evaluation</th></tr>
+                  </thead>
+                  <tbody id="anom-obs-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+            <div id="anom-why-card" class="ctrl-card nested-card"></div>
+          </div>
+        </article>
+
+        <article class="ctrl-card">
+          <h2 id="anom-dev-caption">🔬 Global Dataset Anomaly Deviations</h2>
+          <div tabindex="0" role="region" aria-labelledby="anom-dev-caption" class="table-wrapper">
+            <table>
+              <thead>
+                <tr><th>Parameter</th><th>Normal Mean</th><th>Anomaly Mean</th><th>Mean Z-Shift</th><th>Max Z-Shift</th></tr>
+              </thead>
+              <tbody id="anom-dev-tbody"></tbody>
+            </table>
+          </div>
+        </article>
       </section>
 
-      <!-- VIEW 6: What-If Risk Simulator -->
-      <section id="view-simulator" class="view-section" hidden aria-label="What-if biological risk simulator">
+      <!-- SECTION 8: WHAT-IF SIMULATOR -->
+      <section id="view-simulator" class="view-section" hidden aria-label="What-if educational simulator">
+        <div class="info-banner warn">
+          ⚠️ <strong>Educational Simulation Notice:</strong> Simulated inputs evaluate live threshold logic and biological sensitivity without modifying real datasets or retraining models.
+        </div>
         <div class="two-col-grid">
           <article class="ctrl-card">
-            <h2>Interactive Water Chemistry Inputs</h2>
-            <p class="muted-text">Adjust water quality parameters to evaluate real-time biological threshold risks and limiting factors defined in <code>config/thresholds.py</code>.</p>
+            <h2>🎛️ Adjust Simulated Sensor Inputs</h2>
             <div id="sim-controls" class="sim-controls"></div>
             <div class="preset-row">
               <button type="button" class="btn-secondary" data-preset="optimal">Optimal Equilibrium</button>
@@ -278,26 +463,175 @@
               <button type="button" class="btn-secondary" data-preset="hypoxia">Hypoxic Stress</button>
             </div>
           </article>
-
           <article class="ctrl-card">
             <div class="card-header-row">
-              <h2>Simulated Risk &amp; Biological Assessment</h2>
+              <h2>🎯 Live Simulation Outcomes</h2>
               <span id="sim-risk-pill" class="badge-pill">—</span>
             </div>
-            <div class="sim-score-bar-wrap">
-              <div class="sim-score-head">
-                <span>Composite Biological Risk Index</span>
-                <strong id="sim-risk-score" class="mono">0 / 100</strong>
-              </div>
-              <div class="progress-track">
-                <div id="sim-risk-fill" class="progress-fill"></div>
-              </div>
+            <div id="chart-sim-gauge" class="plotly-box short"></div>
+            <div class="two-col-grid compact-grid">
+              <div class="mini-stat"><span>Rule-Derived Classifier</span><strong id="sim-clf-status">—</strong></div>
+              <div class="mini-stat"><span>Multivariate Outlier Check</span><strong id="sim-anom-status">—</strong></div>
             </div>
-            <h3>Per-Parameter Threshold Evaluation</h3>
-            <div id="sim-param-grid" class="sim-param-grid"></div>
-            <h3>Biological Risk Factors &amp; Recommendations</h3>
+            <div id="sim-do-callout" class="info-box"></div>
+            <h3>🔬 Biological &amp; Physical Limiting Factors</h3>
             <ul id="sim-factors-list" class="factors-list"></ul>
           </article>
+        </div>
+      </section>
+
+      <!-- SECTION 9: DATASET EXPLORER -->
+      <section id="view-explorer" class="view-section" hidden aria-label="Dataset explorer">
+        <div id="exp-kpis-row" class="mini-stat-grid"></div>
+        <article class="ctrl-card">
+          <div role="tablist" aria-label="Dataset explorer views" class="tablist" data-tabgroup="explorer">
+            <button type="button" role="tab" id="exp-tab-preview" aria-selected="true" class="tab-btn">Preview Data</button>
+            <button type="button" role="tab" id="exp-tab-stats" aria-selected="false" class="tab-btn">Summary Statistics</button>
+            <button type="button" role="tab" id="exp-tab-missing" aria-selected="false" class="tab-btn">Missing Data Audit</button>
+            <button type="button" role="tab" id="exp-tab-dist" aria-selected="false" class="tab-btn">Parameter Distribution</button>
+            <button type="button" role="tab" id="exp-tab-download" aria-selected="false" class="tab-btn">Download Telemetry</button>
+          </div>
+
+          <div role="tabpanel" id="exp-panel-preview" aria-labelledby="exp-tab-preview" tabindex="0">
+            <div tabindex="0" role="region" aria-label="Dataset preview records" class="table-wrapper">
+              <table><thead id="exp-prev-thead"></thead><tbody id="exp-prev-tbody"></tbody></table>
+            </div>
+          </div>
+          <div role="tabpanel" id="exp-panel-stats" aria-labelledby="exp-tab-stats" hidden="until-found">
+            <div tabindex="0" role="region" aria-label="Summary statistics table" class="table-wrapper">
+              <table>
+                <thead><tr><th>Parameter</th><th>Count</th><th>Mean</th><th>Std</th><th>Min</th><th>Max</th><th>CV</th></tr></thead>
+                <tbody id="exp-stats-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+          <div role="tabpanel" id="exp-panel-missing" aria-labelledby="exp-tab-missing" hidden="until-found">
+            <div id="chart-exp-missing" class="plotly-box"></div>
+          </div>
+          <div role="tabpanel" id="exp-panel-dist" aria-labelledby="exp-tab-dist" hidden="until-found">
+            <div class="toolbar-row">
+              <label for="exp-dist-select" class="inline-label">Parameter</label>
+              <select id="exp-dist-select" class="select-input compact"></select>
+            </div>
+            <div id="chart-exp-dist" class="plotly-box"></div>
+          </div>
+          <div role="tabpanel" id="exp-panel-download" aria-labelledby="exp-tab-download" hidden="until-found">
+            <div class="two-col-grid">
+              <button type="button" id="btn-dl-stats" class="btn-primary">📥 Download Summary Statistics (CSV)</button>
+              <button type="button" id="btn-dl-preview" class="btn-primary">📥 Download Cleaned Telemetry Sample (CSV)</button>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <!-- SECTION 10: MODEL CENTER -->
+      <section id="view-modelcenter" class="view-section" hidden aria-label="Model center and MLOps workflows">
+        <article class="ctrl-card">
+          <div role="tablist" aria-label="Model center workflows" class="tablist" data-tabgroup="modelcenter">
+            <button type="button" role="tab" id="mc-tab-audit" aria-selected="true" class="tab-btn">1. Model Performance Audit</button>
+            <button type="button" role="tab" id="mc-tab-wfa" aria-selected="false" class="tab-btn">2. Workflow A: Analyze New CSV</button>
+            <button type="button" role="tab" id="mc-tab-wfb" aria-selected="false" class="tab-btn">3. Workflow B: Add Dataset &amp; Retrain</button>
+            <button type="button" role="tab" id="mc-tab-reg" aria-selected="false" class="tab-btn">4. Model Registry JSON</button>
+          </div>
+
+          <div role="tabpanel" id="mc-panel-audit" aria-labelledby="mc-tab-audit" tabindex="0">
+            <div class="two-col-grid">
+              <div>
+                <h3>🎯 Classifier Confusion Matrix</h3>
+                <div id="chart-mc-cm" class="plotly-box"></div>
+              </div>
+              <div>
+                <h3>📈 DO Regressor Feature Importances</h3>
+                <div id="chart-mc-fi" class="plotly-box"></div>
+              </div>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="mc-panel-wfa" aria-labelledby="mc-tab-wfa" hidden="until-found">
+            <div class="info-banner">
+              Guaranteed: Uploaded CSVs are parsed and evaluated directly in your browser without altering or retraining saved models.
+            </div>
+            <div class="upload-box">
+              <label for="wfa-file-input" class="sidebar-label">Upload Unseen Aquaponics CSV</label>
+              <input type="file" id="wfa-file-input" accept=".csv">
+            </div>
+            <div id="wfa-results"></div>
+          </div>
+
+          <div role="tabpanel" id="mc-panel-wfb" aria-labelledby="mc-tab-wfb" hidden="until-found">
+            <p class="muted-text">Preview schema alignment and version bump audit (`v6` → `v7`). Persistent `.joblib` retraining runs via the local Python backend (`streamlit run app.py`).</p>
+            <div class="upload-box">
+              <label for="wfb-file-input" class="sidebar-label">Preview CSV for Versioned Retraining Audit</label>
+              <input type="file" id="wfb-file-input" accept=".csv">
+            </div>
+            <div id="wfb-results"></div>
+          </div>
+
+          <div role="tabpanel" id="mc-panel-reg" aria-labelledby="mc-tab-reg" hidden="until-found">
+            <pre id="mc-registry-json" class="json-pre mono"></pre>
+          </div>
+        </article>
+      </section>
+
+      <!-- SECTION 11: POND COMPARISON -->
+      <section id="view-comparison" class="view-section" hidden aria-label="Multi-pond comparison">
+        <div id="pond-leaderboard" class="four-col-grid"></div>
+        <article class="ctrl-card">
+          <div class="toolbar-row">
+            <h2>📊 Comparative Metric Across Ponds</h2>
+            <select id="comp-metric-select" class="select-input compact" aria-label="Select pond comparison metric">
+              <option value="dissolved_oxygen_mean">Dissolved Oxygen Mean</option>
+              <option value="ph_mean">pH Mean</option>
+              <option value="temperature_mean">Temperature Mean</option>
+              <option value="ammonia_mean">Ammonia Mean</option>
+              <option value="nitrate_mean">Nitrate Mean</option>
+              <option value="records_count">Records Count</option>
+            </select>
+          </div>
+          <div id="chart-pond-bar" class="plotly-box"></div>
+        </article>
+        <article class="ctrl-card">
+          <h2>🧩 KMeans Pond Behavioral Clusters (2D PCA)</h2>
+          <p id="cluster-subtitle" class="muted-text"></p>
+          <div id="chart-clusters" class="plotly-box"></div>
+        </article>
+        <article class="ctrl-card">
+          <h2 id="pond-table-caption">🏆 Comparative Pond Profile Table</h2>
+          <div tabindex="0" role="region" aria-labelledby="pond-table-caption" class="table-wrapper">
+            <table>
+              <thead>
+                <tr><th>Pond</th><th>Cluster</th><th>Records</th><th>Temp Mean</th><th>pH Mean</th><th>DO Mean</th><th>NH₃ Mean</th><th>NO₃ Mean</th></tr>
+              </thead>
+              <tbody id="pond-profile-tbody"></tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <!-- SECTION 12: DATA QUALITY -->
+      <section id="view-quality" class="view-section" hidden aria-label="Data quality center">
+        <div id="dq-kpis-row" class="mini-stat-grid"></div>
+        <article class="ctrl-card">
+          <h2>🛡️ Data Quality Audit Report</h2>
+          <div id="dq-audit-body" class="alerts-stack"></div>
+        </article>
+      </section>
+
+      <!-- SECTION 13: SYSTEM & SETTINGS -->
+      <section id="view-settings" class="view-section" hidden aria-label="System configuration and settings">
+        <article class="ctrl-card">
+          <h2 id="thresh-table-caption">🔬 Configured Biological Safety Ranges (<code>config/thresholds.py</code>)</h2>
+          <div tabindex="0" role="region" aria-labelledby="thresh-table-caption" class="table-wrapper">
+            <table>
+              <thead>
+                <tr><th>Parameter</th><th>Safe Min</th><th>Safe Max</th><th>Unit</th><th>Warning Margin</th><th>Role</th></tr>
+              </thead>
+              <tbody id="thresh-tbody"></tbody>
+            </table>
+          </div>
+        </article>
+        <div class="info-banner">
+          📷 <strong>Computer Vision Telemetry (Future Scope — Phase 2):</strong> Direct plant leaf disease diagnosis and underwater fish biomass tracking represent Phase 2 multimodal extensions.
         </div>
       </section>
     </main>
