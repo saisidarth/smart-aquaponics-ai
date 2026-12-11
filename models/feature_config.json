@@ -1,0 +1,33 @@
+{
+    "isolation_forest": [
+        "temperature",
+        "ph",
+        "dissolved_oxygen",
+        "ammonia",
+        "nitrate",
+        "turbidity"
+    ],
+    "water_quality_classifier": [
+        "temperature",
+        "ph",
+        "dissolved_oxygen",
+        "ammonia",
+        "nitrate",
+        "turbidity"
+    ],
+    "do_regressor": [
+        "temperature",
+        "ph",
+        "turbidity",
+        "ammonia",
+        "nitrate"
+    ],
+    "kmeans": [
+        "temperature",
+        "ph",
+        "dissolved_oxygen",
+        "ammonia",
+        "nitrate",
+        "turbidity"
+    ]
+}

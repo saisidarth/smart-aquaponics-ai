@@ -1,0 +1,159 @@
+{
+    "training_date": "2026-10-25 20:06:01",
+    "model_version": "6.0",
+    "dataset_version": "v6",
+    "version_formula": "v6 = v5 + aquaponics_new_test_dataset.csv",
+    "version_history": [
+        "v1: Baseline trained on 11 historical IoT pond datasets",
+        "v2: v1 + aquaponics_normal_dataset_500.csv (500 new records added)",
+        "v3: v2 + aquaponics_normal_dataset_500.csv (500 new records added)",
+        "v4: v3 + aquaponics_normal_dataset_500.csv (500 new records added)",
+        "v5: v4 + aquaponics_new_test_dataset.csv (150 new records added)",
+        "v6: v5 + aquaponics_new_test_dataset.csv (150 new records added)"
+    ],
+    "training_datasets": [
+        "IoTPond10.csv",
+        "IoTPond11.csv",
+        "IoTPond12.csv",
+        "IoTPond2.csv",
+        "IoTPond3.csv",
+        "IoTPond4.csv",
+        "IoTPond6.csv",
+        "IoTPond7.csv",
+        "IoTPond8.csv",
+        "IoTPond9.csv",
+        "IoTpond1.csv",
+        "aquaponics_normal_dataset_500.csv",
+        "aquaponics_new_test_dataset.csv"
+    ],
+    "total_historical_records_available": 129325,
+    "sample_records_used_for_training": 129325,
+    "last_addition_audit": {
+        "dataset_name": "aquaponics_new_test_dataset.csv",
+        "existing_rows": 129175,
+        "new_rows": 150,
+        "duplicate_rows": 0,
+        "rows_added": 150,
+        "duplicate_timestamps": 150
+    },
+    "models": {
+        "isolation_forest": {
+            "status": "trained",
+            "version": "1.0",
+            "features": [
+                "temperature",
+                "ph",
+                "dissolved_oxygen",
+                "ammonia",
+                "nitrate",
+                "turbidity"
+            ],
+            "n_estimators": 200,
+            "contamination": 0.05,
+            "total_records": 114494,
+            "normal_records": 108769,
+            "anomaly_records": 5725,
+            "anomaly_percentage": 5.0
+        },
+        "classifier": {
+            "status": "trained",
+            "version": "1.0",
+            "features": [
+                "temperature",
+                "ph",
+                "dissolved_oxygen",
+                "ammonia",
+                "nitrate",
+                "turbidity"
+            ],
+            "classes": [
+                "Critical",
+                "Normal",
+                "Warning"
+            ],
+            "sample_size": 50000,
+            "test_size": 10000,
+            "metrics": {
+                "status": "success",
+                "sample_count": 10000,
+                "classes": [
+                    "Critical",
+                    "Normal",
+                    "Warning"
+                ],
+                "accuracy": 0.9999,
+                "precision": 0.9999,
+                "recall": 0.9999,
+                "f1_score": 0.9999,
+                "confusion_matrix": [
+                    [
+                        6461,
+                        0,
+                        1
+                    ],
+                    [
+                        0,
+                        1232,
+                        0
+                    ],
+                    [
+                        0,
+                        0,
+                        2306
+                    ]
+                ]
+            },
+            "feature_importances": {
+                "temperature": 0.0224,
+                "ph": 0.183,
+                "dissolved_oxygen": 0.0549,
+                "ammonia": 0.321,
+                "nitrate": 0.3299,
+                "turbidity": 0.0888
+            }
+        },
+        "do_regressor": {
+            "status": "trained",
+            "version": "1.0",
+            "target": "dissolved_oxygen",
+            "features": [
+                "temperature",
+                "ph",
+                "turbidity",
+                "ammonia",
+                "nitrate"
+            ],
+            "sample_size": 40000,
+            "test_size": 8000,
+            "metrics": {
+                "status": "success",
+                "sample_count": 8000,
+                "r2_score": 0.3374,
+                "mae": 4.9647,
+                "rmse": 7.5321
+            },
+            "feature_importances": {
+                "temperature": 0.236,
+                "ph": 0.2544,
+                "turbidity": 0.1376,
+                "ammonia": 0.1636,
+                "nitrate": 0.2083
+            }
+        },
+        "kmeans": {
+            "status": "trained",
+            "version": "1.0",
+            "n_clusters": 3,
+            "features": [
+                "temperature",
+                "ph",
+                "dissolved_oxygen",
+                "ammonia",
+                "nitrate",
+                "turbidity"
+            ],
+            "n_ponds_trained": 12,
+            "disclaimer": "Cluster represents similarity to patterns observed in the original training data."
+        }
+    }
+}

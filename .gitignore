@@ -1,0 +1,29 @@
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+
+# Virtual environments
+.venv
+.venv/
+env/
+venv/
+ENV/
+
+# OS & editor metadata
+.DS_Store
+.vscode/
+.idea/
+
+# Jupyter & testing caches
+.ipynb_checkpoints/
+.pytest_cache/
+
+# Secrets & logs
+.env
+.streamlit/secrets.toml
+*.log

@@ -1,0 +1,8 @@
+[
+  "temperature",
+  "ph",
+  "dissolved_oxygen",
+  "ammonia",
+  "nitrate",
+  "turbidity"
+]
