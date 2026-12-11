@@ -101,9 +101,17 @@ Configured in [`config/thresholds.py`](config/thresholds.py):
 ```text
 .
 ├── app.py                              # 13-view Streamlit Control Center dashboard
+├── vercel.json                         # Vercel static deployment configuration (serves public/)
 ├── requirements.txt                    # Python package dependencies
 ├── LICENSE                             # MIT License
 ├── README.md                           # Architecture, benchmarks & setup guide
+├── public/                             # Vercel-ready interactive Control Center (HTML/CSS/JS + Plotly.js)
+│   ├── index.html
+│   ├── styles.css
+│   ├── app.js
+│   └── data/telemetry_snapshot.json    # Precomputed multi-pond telemetry & ML outputs (220 KB)
+├── scripts/
+│   └── export_vercel_data.py           # Re-generates public/data/telemetry_snapshot.json from CSVs & models
 ├── config/
 │   ├── __init__.py
 │   └── thresholds.py                   # Centralized biological thresholds & status rules
@@ -169,6 +177,14 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 The dashboard launches at `http://localhost:8501`.
+
+### 5. Deploy Interactive Web Dashboard to Vercel
+The `public/` directory contains a zero-build static interactive dashboard powered by precomputed real telemetry and ML inference outputs (`public/data/telemetry_snapshot.json`), configured via [`vercel.json`](vercel.json):
+- Import `saisidarth/smart-aquaponics-ai` on [Vercel](https://vercel.com/new) (Framework Preset: **Other** / automatic from `vercel.json`) and click **Deploy**.
+- To refresh the static telemetry snapshot after retraining models or adding pond CSVs:
+  ```bash
+  python scripts/export_vercel_data.py
+  ```
 
 ---
 

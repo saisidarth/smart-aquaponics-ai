@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="AI Smart Aquaponics Control Center — IoT telemetry analytics, Isolation Forest anomaly detection, Dissolved Oxygen prediction, and multi-pond behavioral clustering.">
+  <title>AI Aquaponics Control Center</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar" aria-label="Dataset and view controls">
+      <div class="brand-block">
+        <span class="brand-icon" aria-hidden="true">🐟</span>
+        <div>
+          <div class="brand-title">AI AQUAPONICS</div>
+          <div class="brand-subtitle">SMART CONTROL CENTER</div>
+        </div>
+      </div>
+
+      <div class="sidebar-group">
+        <label for="dataset-select" class="sidebar-label">Active Monitoring Dataset</label>
+        <select id="dataset-select" class="select-input"></select>
+      </div>
+
+      <div class="meta-pill-card" aria-label="Registry metadata">
+        <div class="meta-row">
+          <span>MODEL VERSION</span>
+          <strong id="meta-model-ver" class="mono">—</strong>
+        </div>
+        <div class="meta-row">
+          <span>DATASET VERSION</span>
+          <strong id="meta-ds-ver" class="mono">—</strong>
+        </div>
+        <div class="meta-row">
+          <span>TOTAL RECORDS</span>
+          <strong id="meta-records" class="mono">—</strong>
+        </div>
+        <div class="meta-row">
+          <span>TELEMETRY MODE</span>
+          <strong class="status-live">● Precomputed ML</strong>
+        </div>
+      </div>
+
+      <nav class="side-nav" aria-label="Control center sections">
+        <button type="button" class="nav-btn" data-view="overview" aria-current="page">
+          <span aria-hidden="true">🏠</span> Overview &amp; Health
+        </button>
+        <button type="button" class="nav-btn" data-view="telemetry">
+          <span aria-hidden="true">📡</span> Live Telemetry &amp; Anomalies
+        </button>
+        <button type="button" class="nav-btn" data-view="water">
+          <span aria-hidden="true">💧</span> Water Quality &amp; Nutrients
+        </button>
+        <button type="button" class="nav-btn" data-view="ml">
+          <span aria-hidden="true">🤖</span> ML Intelligence &amp; DO
+        </button>
+        <button type="button" class="nav-btn" data-view="clusters">
+          <span aria-hidden="true">🏊</span> Pond Behavioral Clusters
+        </button>
+        <button type="button" class="nav-btn" data-view="simulator">
+          <span aria-hidden="true">🧪</span> What-If Risk Simulator
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <a href="https://github.com/saisidarth/smart-aquaponics-ai" target="_blank" rel="noopener noreferrer" class="repo-link">
+          View Source &amp; Streamlit App on GitHub ↗
+        </a>
+        <p class="footer-note">Powered by real IoT sensor logs &amp; serialized scikit-learn models.</p>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main id="main-content" class="main-workspace" tabindex="-1">
+      <!-- Command Header -->
+      <header class="control-header">
+        <div class="header-top">
+          <div>
+            <h1>AI Smart Aquaponics Control Center</h1>
+            <p id="header-subtitle">Loading multi-pond IoT telemetry and ML inference state...</p>
+          </div>
+          <div id="header-status-badge" class="health-pill">INITIALIZING</div>
+        </div>
+        <div class="telemetry-micro-bar">
+          <div class="telemetry-item">
+            <span class="telemetry-dot dot-healthy" aria-hidden="true"></span>
+            <span>Active Dataset: <strong id="micro-dataset">—</strong></span>
+          </div>
+          <div class="telemetry-item">
+            <span>Window: <strong id="micro-window" class="mono">—</strong></span>
+          </div>
+          <div class="telemetry-item">
+            <span>Anomaly Rate: <strong id="micro-anomaly" class="mono">—</strong></span>
+          </div>
+          <div class="telemetry-item">
+            <span>Data Quality: <strong id="micro-dq" class="mono">—</strong></span>
+          </div>
+        </div>
+      </header>
+
+      <div id="loading-banner" class="loading-banner" role="status">
+        Loading verified IoT pond telemetry snapshot...
+      </div>
+
+      <!-- VIEW 1: Overview & Health -->
+      <section id="view-overview" class="view-section" aria-label="Overview and system health">
+        <div class="grid-hero">
+          <article class="ctrl-card health-ring-card">
+            <div class="card-header-row">
+              <h2>Composite System Health</h2>
+              <span id="health-status-tag" class="badge-pill">—</span>
+            </div>
+            <div class="ring-wrap">
+              <svg class="health-ring-svg" viewBox="0 0 140 140" aria-hidden="true">
+                <circle class="ring-track" cx="70" cy="70" r="56"></circle>
+                <circle id="health-ring-arc" class="ring-arc" cx="70" cy="70" r="56"></circle>
+              </svg>
+              <div class="ring-center">
+                <span id="health-score-val" class="ring-number mono">—</span>
+                <span class="ring-unit">/ 100</span>
+              </div>
+            </div>
+            <p id="health-tagline" class="muted-text center-text">—</p>
+            <div id="health-breakdown" class="breakdown-list"></div>
+          </article>
+
+          <article class="ctrl-card narrative-card">
+            <div class="card-header-row">
+              <h2>Operational Intelligence &amp; Insights</h2>
+              <span class="mono muted-label">CV + Threshold + ML Grounded</span>
+            </div>
+
+            <div class="tabs-shell">
+              <div role="tablist" aria-label="Insight categories" class="tablist">
+                <button type="button" role="tab" id="tab-summary" aria-selected="true" class="tab-btn">What Is Happening Now</button>
+                <button type="button" role="tab" id="tab-alerts" aria-selected="false" class="tab-btn">System Alerts</button>
+                <button type="button" role="tab" id="tab-nlg" aria-selected="false" class="tab-btn">NLG Stability Insights</button>
+              </div>
+
+              <div role="tabpanel" id="panel-summary" aria-labelledby="tab-summary" tabindex="0">
+                <div class="panel-inner">
+                  <div id="narrative-content" class="narrative-stack"></div>
+                </div>
+              </div>
+              <div role="tabpanel" id="panel-alerts" aria-labelledby="tab-alerts" hidden="until-found">
+                <div class="panel-inner">
+                  <div id="alerts-content" class="alerts-stack"></div>
+                </div>
+              </div>
+              <div role="tabpanel" id="panel-nlg" aria-labelledby="tab-nlg" hidden="until-found">
+                <div class="panel-inner">
+                  <div id="nlg-content" class="alerts-stack"></div>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <h2 class="section-heading">Core Sensor Telemetry</h2>
+        <div id="kpi-grid" class="kpi-grid"></div>
+      </section>
+
+      <!-- VIEW 2: Live Telemetry & Anomalies -->
+      <section id="view-telemetry" class="view-section" hidden aria-label="Live telemetry and anomalies">
+        <article class="ctrl-card">
+          <div class="toolbar-row">
+            <div>
+              <h2>Sensor Time-Series &amp; Isolation Forest Anomalies</h2>
+              <p class="muted-text">Shaded green region marks the biological safe band; red markers denote Isolation Forest multivariate outliers.</p>
+            </div>
+            <div class="control-inline">
+              <label for="param-select" class="inline-label">Parameter</label>
+              <select id="param-select" class="select-input compact"></select>
+            </div>
+          </div>
+          <div id="chart-timeseries" class="plotly-box"></div>
+        </article>
+
+        <div class="two-col-grid">
+          <article class="ctrl-card">
+            <h3>Dataset Anomaly Summary</h3>
+            <div id="anomaly-kpi-row" class="mini-stat-grid"></div>
+          </article>
+          <article class="ctrl-card">
+            <h3>Data Sanitization &amp; Integrity Audit</h3>
+            <div id="dq-kpi-row" class="mini-stat-grid"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- VIEW 3: Water Quality & Nutrients -->
+      <section id="view-water" class="view-section" hidden aria-label="Water quality and nutrient health">
+        <div class="two-col-grid">
+          <article class="ctrl-card">
+            <h2>Hydroponic Root-Zone Nutrient Balance</h2>
+            <div id="nutrient-card-body"></div>
+          </article>
+          <article class="ctrl-card">
+            <h2>Compliance Distribution by Parameter</h2>
+            <div id="chart-compliance" class="plotly-box short"></div>
+          </article>
+        </div>
+
+        <article class="ctrl-card">
+          <h2 id="compliance-table-caption">Biological Threshold Compliance Audit</h2>
+          <div tabindex="0" role="region" aria-labelledby="compliance-table-caption" class="table-wrapper">
+            <table id="compliance-table">
+              <thead>
+                <tr>
+                  <th>Parameter</th>
+                  <th>Safe Bounds</th>
+                  <th>Mean ± Std</th>
+                  <th>CV</th>
+                  <th>Normal</th>
+                  <th>Warning</th>
+                  <th>Critical</th>
+                  <th>Violation %</th>
+                </tr>
+              </thead>
+              <tbody id="compliance-tbody"></tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <!-- VIEW 4: ML Intelligence & DO -->
+      <section id="view-ml" class="view-section" hidden aria-label="Machine learning intelligence">
+        <div id="ml-scorecards" class="kpi-grid"></div>
+
+        <div class="two-col-grid">
+          <article class="ctrl-card">
+            <h2>Dissolved Oxygen Prediction (RandomForestRegressor)</h2>
+            <p class="muted-text">250 real test samples predicted from Temperature, pH, Turbidity, Ammonia, and Nitrate (DO excluded from inputs).</p>
+            <div id="chart-do-scatter" class="plotly-box"></div>
+          </article>
+          <article class="ctrl-card">
+            <h2>Model Feature Importances</h2>
+            <p class="muted-text">Relative Gini / variance-reduction importance from serialized Random Forest models.</p>
+            <div id="chart-feature-importance" class="plotly-box"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- VIEW 5: Pond Behavioral Clusters -->
+      <section id="view-clusters" class="view-section" hidden aria-label="Pond behavioral clusters">
+        <article class="ctrl-card">
+          <div class="card-header-row">
+            <div>
+              <h2>KMeans Multi-Pond Behavioral Cohorts (2D PCA Projection)</h2>
+              <p id="cluster-subtitle" class="muted-text">Grouping 12 aquaponic ponds across multivariate mean sensor profiles.</p>
+            </div>
+          </div>
+          <div id="chart-clusters" class="plotly-box"></div>
+        </article>
+
+        <div id="cluster-cards-grid" class="three-col-grid"></div>
+      </section>
+
+      <!-- VIEW 6: What-If Risk Simulator -->
+      <section id="view-simulator" class="view-section" hidden aria-label="What-if biological risk simulator">
+        <div class="two-col-grid">
+          <article class="ctrl-card">
+            <h2>Interactive Water Chemistry Inputs</h2>
+            <p class="muted-text">Adjust water quality parameters to evaluate real-time biological threshold risks and limiting factors defined in <code>config/thresholds.py</code>.</p>
+            <div id="sim-controls" class="sim-controls"></div>
+            <div class="preset-row">
+              <button type="button" class="btn-secondary" data-preset="optimal">Optimal Equilibrium</button>
+              <button type="button" class="btn-secondary" data-preset="ammonia">Ammonia Spike</button>
+              <button type="button" class="btn-secondary" data-preset="hypoxia">Hypoxic Stress</button>
+            </div>
+          </article>
+
+          <article class="ctrl-card">
+            <div class="card-header-row">
+              <h2>Simulated Risk &amp; Biological Assessment</h2>
+              <span id="sim-risk-pill" class="badge-pill">—</span>
+            </div>
+            <div class="sim-score-bar-wrap">
+              <div class="sim-score-head">
+                <span>Composite Biological Risk Index</span>
+                <strong id="sim-risk-score" class="mono">0 / 100</strong>
+              </div>
+              <div class="progress-track">
+                <div id="sim-risk-fill" class="progress-fill"></div>
+              </div>
+            </div>
+            <h3>Per-Parameter Threshold Evaluation</h3>
+            <div id="sim-param-grid" class="sim-param-grid"></div>
+            <h3>Biological Risk Factors &amp; Recommendations</h3>
+            <ul id="sim-factors-list" class="factors-list"></ul>
+          </article>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
