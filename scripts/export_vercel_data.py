@@ -1,7 +1,8 @@
 """scripts/export_vercel_data.py
 
-Exports a comprehensive, 100% real-data JSON snapshot (`public/data/telemetry_snapshot.json`)
-covering all 13 views of `app.py` for the Vercel-hosted Control Center.
+Generates `public/data/telemetry_snapshot.json` with 100% real precomputed telemetry,
+per-dataset ML evaluations, anomaly inspector samples, correlation matrices, scatter pairs,
+histograms, and pond profiles so the Vercel dashboard achieves full parity with app.py.
 """
 
 import json
@@ -38,7 +39,18 @@ from src.system_health import (
     generate_what_is_happening_now,
 )
 
-CORE_PARAMS = [
+ALL_PARAMS = [
+    "temperature",
+    "ph",
+    "dissolved_oxygen",
+    "ammonia",
+    "nitrate",
+    "turbidity",
+    "humidity",
+    "light",
+]
+
+CORE_WATER_PARAMS = [
     "temperature",
     "ph",
     "dissolved_oxygen",
@@ -49,13 +61,8 @@ CORE_PARAMS = [
 
 
 def _clean_num(val: Any, digits: int = 3) -> Any:
-    if val is None:
+    if val is None or (isinstance(val, (float, np.floating)) and (np.isnan(val) or np.isinf(val))):
         return None
-    try:
-        if pd.isna(val) or (isinstance(val, (float, np.floating)) and (np.isnan(val) or np.isinf(val))):
-            return None
-    except Exception:
-        pass
     if isinstance(val, (np.floating, float)):
         return round(float(val), digits)
     if isinstance(val, (np.integer, int)):
@@ -63,33 +70,28 @@ def _clean_num(val: Any, digits: int = 3) -> Any:
     return val
 
 
-def _format_ts(val: Any) -> str:
-    if pd.isna(val):
-        return "Sequential"
-    try:
-        return pd.Timestamp(val).strftime("%Y-%m-%d %H:%M")
-    except Exception:
-        return str(val)
-
-
-def _extract_timeseries_slice(df: pd.DataFrame, ts_col: str | None, max_points: int = 140) -> Dict[str, Any]:
+def _extract_series_block(df: pd.DataFrame, max_points: int = 180) -> Dict[str, Any]:
     if df.empty:
-        return {"labels": [], "series": {}, "anomalies": []}
+        return {"labels": [], "iso_ts": [], "series": {}, "anomalies": []}
 
-    n = len(df)
+    work = df
+    n = len(work)
     if n > max_points:
         idx = np.linspace(0, n - 1, max_points, dtype=int)
-        sampled = df.iloc[idx]
+        sampled = work.iloc[idx]
     else:
-        sampled = df
+        sampled = work
 
-    if ts_col and ts_col in sampled.columns and pd.api.types.is_datetime64_any_dtype(sampled[ts_col]):
-        labels = [_format_ts(v) for v in sampled[ts_col].tolist()]
+    ts_col = next((c for c in ["timestamp", "created_at", "datetime"] if c in sampled.columns), None)
+    if ts_col and pd.api.types.is_datetime64_any_dtype(sampled[ts_col]):
+        labels = [t.strftime("%Y-%m-%d %H:%M") if pd.notna(t) else f"#{i}" for i, t in enumerate(sampled[ts_col])]
+        iso_ts = [t.isoformat() if pd.notna(t) else None for t in sampled[ts_col]]
     else:
         labels = [f"Rec {i + 1}" for i in range(len(sampled))]
+        iso_ts = []
 
     series: Dict[str, List[Any]] = {}
-    for p in list(THRESHOLDS.keys()):
+    for p in ALL_PARAMS:
         if p in sampled.columns:
             series[p] = [_clean_num(v, 2) for v in sampled[p].tolist()]
 
@@ -97,181 +99,74 @@ def _extract_timeseries_slice(df: pd.DataFrame, ts_col: str | None, max_points: 
     if "anomaly" in sampled.columns:
         anom_flags = [1 if a == "Anomaly" else 0 for a in sampled["anomaly"].tolist()]
 
-    return {"labels": labels, "series": series, "anomalies": anom_flags}
-
-
-def _extract_windows(df: pd.DataFrame, ts_col: str | None) -> Dict[str, Any]:
-    work = df.copy()
-    if ts_col and pd.api.types.is_datetime64_any_dtype(work[ts_col]):
-        work = work.sort_values(ts_col)
-
-    windows: Dict[str, Any] = {
-        "All data": _extract_timeseries_slice(work, ts_col, max_points=140),
-        "Last 24 observations": _extract_timeseries_slice(work.tail(24), ts_col, max_points=24),
+    return {
+        "labels": labels,
+        "iso_ts": iso_ts,
+        "series": series,
+        "anomalies": anom_flags,
     }
-    if ts_col and pd.api.types.is_datetime64_any_dtype(work[ts_col]) and not work[ts_col].dropna().empty:
-        max_ts = work[ts_col].max()
-        w7 = work[work[ts_col] >= (max_ts - pd.Timedelta(days=7))]
-        w30 = work[work[ts_col] >= (max_ts - pd.Timedelta(days=30))]
-        windows["Last 7 days"] = _extract_timeseries_slice(w7 if not w7.empty else work.tail(140), ts_col, max_points=140)
-        windows["Last 30 days"] = _extract_timeseries_slice(w30 if not w30.empty else work.tail(250), ts_col, max_points=140)
-    else:
-        windows["Last 7 days"] = _extract_timeseries_slice(work.tail(168), ts_col, max_points=140)
-        windows["Last 30 days"] = _extract_timeseries_slice(work.tail(720), ts_col, max_points=140)
-    return windows
 
 
-def _extract_correlation(df: pd.DataFrame) -> Dict[str, Any]:
-    cols = [p for p in THRESHOLDS.keys() if p in df.columns and pd.api.types.is_numeric_dtype(df[p])]
+def _compute_histograms(df: pd.DataFrame) -> Dict[str, Any]:
+    hists: Dict[str, Any] = {}
+    for c in ALL_PARAMS:
+        if c in df.columns and pd.api.types.is_numeric_dtype(df[c]):
+            s = df[c].dropna()
+            if len(s) < 2:
+                continue
+            vals = s.values.astype(float)
+            counts, edges = np.histogram(vals, bins=24)
+            centers = [round(float((edges[i] + edges[i + 1]) / 2.0), 3) for i in range(len(counts))]
+            q = np.percentile(vals, [0, 25, 50, 75, 100])
+            hists[c] = {
+                "centers": centers,
+                "counts": [int(x) for x in counts],
+                "box": [round(float(x), 3) for x in q],
+            }
+    return hists
+
+
+def _compute_correlation(df: pd.DataFrame) -> Dict[str, Any]:
+    cols = [c for c in CORE_WATER_PARAMS if c in df.columns and pd.api.types.is_numeric_dtype(df[c])]
     if len(cols) < 2:
-        return {"labels": [], "z": []}
-    corr = df[cols].corr().round(2).fillna(0.0)
-    return {
-        "labels": [THRESHOLDS[c]["display_name"] for c in cols],
-        "z": corr.values.tolist(),
-    }
+        return {"labels": [], "matrix": []}
+    corr = df[cols].corr().fillna(0.0)
+    labels = [THRESHOLDS[c]["display_name"] if c in THRESHOLDS else c.title() for c in cols]
+    matrix = [[round(float(v), 2) for v in row] for row in corr.values]
+    return {"labels": labels, "matrix": matrix}
 
 
-def _extract_anomaly_inspector(
-    eval_df: pd.DataFrame,
-    raw_clean_df: pd.DataFrame,
-    iso_f: List[str],
-    ts_col: str | None,
-) -> Dict[str, Any]:
-    anom_rows = eval_df[eval_df.get("anomaly", "Normal") == "Anomaly"]
-    feats = [f for f in (iso_f or CORE_PARAMS) if f in eval_df.columns]
-
-    samples = []
-    if not anom_rows.empty:
-        means = {f: float(raw_clean_df[f].mean()) for f in feats if raw_clean_df[f].notna().any()}
-        stds = {
-            f: (float(raw_clean_df[f].std()) if raw_clean_df[f].std() and raw_clean_df[f].std() > 0 else 1.0)
-            for f in feats
-        }
-        for idx_r, row in anom_rows.head(35).iterrows():
-            ts_str = _format_ts(row[ts_col]) if (ts_col and ts_col in row) else f"Index #{idx_r}"
-            details = []
-            top_driver = None
-            max_z = -1.0
-            for f in feats:
-                if f not in row or pd.isna(row[f]):
-                    continue
-                val = float(row[f])
-                cfg = get_threshold_config(f)
-                z = abs((val - means.get(f, val)) / stds.get(f, 1.0))
-                dname = cfg["display_name"] if cfg else f.title()
-                unit = cfg["unit"] if cfg else ""
-                if z > max_z:
-                    max_z = z
-                    top_driver = {
-                        "parameter": dname,
-                        "observed": round(val, 2),
-                        "mean": round(means.get(f, val), 2),
-                        "z_score": round(z, 2),
-                        "unit": unit,
-                    }
-                details.append({
-                    "parameter": dname,
-                    "observed": f"{val:.2f} {unit}".strip(),
-                    "safe_range": f"{cfg['min']} – {cfg['max']} {unit}".strip() if cfg else "—",
-                    "evaluation": evaluate_water_quality_status(f, val),
-                })
-
-            samples.append({
-                "index": int(idx_r),
-                "label": f"Observation #{idx_r} — {ts_str}",
-                "timestamp": ts_str,
-                "anomaly_score": _clean_num(row.get("anomaly_score"), 3),
-                "top_driver": top_driver,
-                "details": details,
-            })
-
-    global_dev = []
-    abn_df = summarize_abnormal_features(eval_df, feature_cols=feats or None)
-    if not abn_df.empty:
-        for _, r in abn_df.iterrows():
-            global_dev.append({
-                "display_name": r.get("display_name", ""),
-                "normal_mean": _clean_num(r.get("normal_mean"), 2),
-                "anomaly_mean": _clean_num(r.get("anomaly_mean"), 2),
-                "mean_z_score_deviation": _clean_num(r.get("mean_z_score_deviation"), 2),
-                "max_z_score_deviation": _clean_num(r.get("max_z_score_deviation"), 2),
-            })
-
-    return {"samples": samples, "global_deviations": global_dev}
+def _compute_scatter_sample(df: pd.DataFrame, max_points: int = 220) -> Dict[str, List[Any]]:
+    cols = [c for c in ["temperature", "ph", "dissolved_oxygen", "ammonia", "nitrate"] if c in df.columns]
+    if not cols or df.empty:
+        return {}
+    step = max(1, len(df) // max_points)
+    sub = df.iloc[::step].head(max_points)
+    return {c: [_clean_num(v, 2) for v in sub[c].tolist()] for c in cols}
 
 
-def _extract_do_evaluation(
-    df: pd.DataFrame,
-    reg_m: Any,
-    reg_f: List[str],
-    ts_col: str | None,
-) -> Dict[str, Any]:
-    if reg_m is None or not reg_f:
-        return {"available": False, "message": "Regressor not loaded."}
-
-    X_reg, idx_reg, s_reg = prepare_inference_features(df, reg_f)
-    if X_reg is None:
-        return {"available": False, "message": s_reg.get("message", "Incompatible features.")}
-
-    # Subsample evaluation for fast snapshot export if huge, keeping full metrics accurate on up to 25k rows
-    if len(X_reg) > 25000:
-        rng = np.random.default_rng(42)
-        sel = rng.choice(len(X_reg), size=25000, replace=False)
-        X_eval = X_reg[sel]
-        idx_eval = idx_reg[sel]
-    else:
-        X_eval = X_reg
-        idx_eval = idx_reg
-
-    preds = reg_m.predict(X_eval)
-    has_gt = "dissolved_oxygen" in df.columns and df.loc[idx_eval, "dissolved_oxygen"].notna().sum() > 5
-    if not has_gt:
-        return {
-            "available": True,
-            "has_ground_truth": False,
-            "mean_predicted_do": round(float(np.mean(preds)), 2),
-            "median_predicted_do": round(float(np.median(preds)), 2),
-        }
-
-    y_true = df.loc[idx_eval, "dissolved_oxygen"].values
-    metrics = evaluate_regressor(y_true, preds)
-
-    # Sample 220 scatter points
-    n_pts = min(220, len(y_true))
-    pt_idx = np.linspace(0, len(y_true) - 1, n_pts, dtype=int)
-    scatter = [
-        {"actual": round(float(y_true[i]), 2), "predicted": round(float(preds[i]), 2)}
-        for i in pt_idx
-    ]
-    residuals = (y_true - preds)
-    res_sample = [round(float(residuals[i]), 2) for i in pt_idx]
-
-    # Sample 25 table rows
-    table_rows = []
-    for i in pt_idx[:25]:
-        row_idx = idx_eval[i]
-        r = df.loc[row_idx]
-        rec = {
-            "timestamp": _format_ts(r[ts_col]) if (ts_col and ts_col in r) else f"#{row_idx}",
-            "actual_do": round(float(y_true[i]), 2),
-            "predicted_do": round(float(preds[i]), 2),
-        }
-        for feat in reg_f:
-            rec[feat] = _clean_num(r.get(feat), 2)
-        table_rows.append(rec)
-
-    return {
-        "available": True,
-        "has_ground_truth": True,
-        "r2_score": metrics["r2_score"],
-        "mae": metrics["mae"],
-        "rmse": metrics["rmse"],
-        "validation_records": int(len(y_true)),
-        "scatter": scatter,
-        "residuals": res_sample,
-        "table_rows": table_rows,
-    }
+def _serialize_preview_rows(df: pd.DataFrame, limit: int = 25) -> Dict[str, Any]:
+    if df.empty:
+        return {"columns": [], "rows": []}
+    sub = df.head(limit).copy()
+    cols = list(sub.columns)[:12]
+    rows = []
+    for _, r in sub.iterrows():
+        row_obj: Dict[str, Any] = {}
+        for c in cols:
+            val = r[c]
+            if isinstance(val, pd.Timestamp):
+                row_obj[c] = val.strftime("%Y-%m-%d %H:%M") if pd.notna(val) else "—"
+            elif pd.isna(val):
+                row_obj[c] = None
+            elif isinstance(val, (float, np.floating)):
+                row_obj[c] = round(float(val), 2)
+            elif isinstance(val, (int, np.integer)):
+                row_obj[c] = int(val)
+            else:
+                row_obj[c] = str(val)
+        rows.append(row_obj)
+    return {"columns": cols, "rows": rows}
 
 
 def main() -> None:
@@ -288,7 +183,7 @@ def main() -> None:
     ordered_items: List[Dict[str, Any]] = []
     combined_item = next((d for d in discovered if d["filename"] == "combined_training_data.csv"), None)
     if combined_item:
-        ordered_items.append({**combined_item, "display_name": f"Combined Training Data ({registry.get('dataset_version', 'v6')})"})
+        ordered_items.append({**combined_item, "display_name": "Combined Training Data (v6)"})
     for d in discovered:
         if d["filename"] != "combined_training_data.csv":
             ordered_items.append(d)
@@ -302,140 +197,227 @@ def main() -> None:
             clean_df = clean_df.loc[:, ~clean_df.columns.duplicated(keep="first")].copy()
 
         ts_col = next((c for c in ["timestamp", "created_at", "datetime"] if c in clean_df.columns), None)
+        if ts_col and pd.api.types.is_datetime64_any_dtype(clean_df[ts_col]):
+            clean_df = clean_df.sort_values(ts_col).reset_index(drop=True)
 
         # Isolation Forest inference
         anom_pct = 0.0
         anom_count = 0
+        total_evaluated = len(clean_df)
         eval_df = clean_df.copy()
+        eval_df["anomaly"] = "Normal"
+        eval_df["anomaly_score"] = 0.0
+
         if iso_m is not None and iso_f:
             X_iso, idx_iso, _ = prepare_inference_features(clean_df, iso_f, scaler=iso_s)
             if X_iso is not None and len(X_iso) > 0:
                 preds = iso_m.predict(X_iso)
                 anom_count = int((preds == -1).sum())
-                anom_pct = round((anom_count / len(preds)) * 100.0, 2)
+                total_evaluated = len(preds)
+                anom_pct = round((anom_count / total_evaluated) * 100.0, 2)
                 eval_df.loc[idx_iso, "anomaly"] = np.where(preds == -1, "Anomaly", "Normal")
                 raw_dec = iso_m.decision_function(X_iso)
-                eval_df.loc[idx_iso, "anomaly_score"] = np.round(
-                    1.0 - (raw_dec - raw_dec.min()) / max(1e-6, (raw_dec.max() - raw_dec.min())), 3
-                )
+                denom = max(1e-6, float(raw_dec.max() - raw_dec.min()))
+                eval_df.loc[idx_iso, "anomaly_score"] = np.round(1.0 - (raw_dec - raw_dec.min()) / denom, 3)
 
+        # Per-dataset DO Regressor evaluation
+        do_eval_payload: Dict[str, Any] = {"available": False}
+        if reg_m is not None and reg_f:
+            X_reg, idx_reg, _ = prepare_inference_features(clean_df, reg_f)
+            if X_reg is not None and len(X_reg) > 0:
+                do_preds = reg_m.predict(X_reg)
+                has_gt = "dissolved_oxygen" in clean_df.columns and clean_df["dissolved_oxygen"].notna().sum() > 5
+                if has_gt:
+                    y_true = clean_df.loc[idx_reg, "dissolved_oxygen"].values
+                    m_reg = evaluate_regressor(y_true, do_preds)
+                    sample_n = min(180, len(y_true))
+                    s_idx = np.linspace(0, len(y_true) - 1, sample_n, dtype=int)
+                    yt_s = y_true[s_idx]
+                    yp_s = do_preds[s_idx]
+
+                    preview_df = clean_df.loc[idx_reg].copy()
+                    preview_df["predicted_do"] = np.round(do_preds, 2)
+                    p_cols = [c for c in [ts_col, "dissolved_oxygen", "predicted_do", "temperature", "ph", "turbidity", "ammonia", "nitrate"] if c and c in preview_df.columns]
+
+                    do_eval_payload = {
+                        "available": True,
+                        "has_ground_truth": True,
+                        "r2_score": m_reg.get("r2_score"),
+                        "mae": m_reg.get("mae"),
+                        "rmse": m_reg.get("rmse"),
+                        "validation_records": int(len(y_true)),
+                        "points": [
+                            {"actual": round(float(a), 2), "predicted": round(float(p), 2)}
+                            for a, p in zip(yt_s, yp_s)
+                        ],
+                        "preview": _serialize_preview_rows(preview_df[p_cols], limit=15),
+                    }
+                else:
+                    do_eval_payload = {
+                        "available": True,
+                        "has_ground_truth": False,
+                        "mean_predicted": round(float(np.mean(do_preds)), 2),
+                        "median_predicted": round(float(np.median(do_preds)), 2),
+                    }
+
+        # Health, Stats, Violations, Nutrient, DQ, Alerts, Insights
         health = compute_system_health(clean_df, anomaly_pct=anom_pct)
         stats_df = compute_summary_stats(clean_df)
         viol_df = count_threshold_violations(clean_df)
+        kpis_list = kpi_values(clean_df)
         dq = compute_data_quality_report(clean_df)
         nutrient = compute_nutrient_health(clean_df)
         alerts = generate_system_alerts(clean_df, violations_df=viol_df, anomaly_pct=anom_pct)
         summary_nl = generate_what_is_happening_now(
-            clean_df, health_dict=health, stats_df=stats_df, violations_df=viol_df, anomaly_pct=anom_pct
+            clean_df,
+            health_dict=health,
+            stats_df=stats_df,
+            violations_df=viol_df,
+            anomaly_pct=anom_pct,
         )
         insights = generate_natural_language_insights(
             stats_df,
             viol_df,
             anomaly_metrics={
                 "status": "success",
-                "total_records": len(clean_df),
+                "total_records": total_evaluated,
                 "anomaly_records": anom_count,
                 "anomaly_percentage": anom_pct,
-                "features_used": iso_f or CORE_PARAMS,
+                "features_used": iso_f or CORE_WATER_PARAMS,
                 "contamination": 0.05,
             },
         )
 
-        # KPI cards with % change vs -20th observation + last 40 sparkline values
-        kpis_raw = kpi_values(clean_df)
-        kpis_enriched = []
-        for k in kpis_raw:
-            p = k["parameter"]
-            s_vals = clean_df[p].dropna()
-            change_str = "● Stable"
+        # Enrich KPI items with delta % vs 20 observations prior (matching app.py)
+        for k in kpis_list:
+            p_key = k["parameter"]
+            s_vals = clean_df[p_key].dropna() if p_key in clean_df.columns else pd.Series(dtype=float)
             if len(s_vals) > 20:
-                prev_val = float(s_vals.iloc[-20])
-                cur_val = float(s_vals.iloc[-1])
-                diff_pct = ((cur_val - prev_val) / max(0.01, abs(prev_val))) * 100.0
-                change_str = f"↑ {diff_pct:+.1f}% vs prev" if diff_pct >= 0 else f"↓ {diff_pct:+.1f}% vs prev"
-            kpis_enriched.append({
-                "parameter": p,
-                "display_name": k["display_name"],
-                "unit": k["unit"],
-                "latest_value": _clean_num(k["latest_value"], 2),
-                "average_value": _clean_num(k["average_value"], 2),
-                "status": k["status"],
-                "change_str": change_str,
-                "sparkline": [_clean_num(v, 2) for v in s_vals.tail(40).tolist()],
+                prev_v = float(s_vals.iloc[-20])
+                cur_v = float(s_vals.iloc[-1])
+                k["delta_pct"] = round(((cur_v - prev_v) / max(0.01, abs(prev_v))) * 100.0, 1)
+            else:
+                k["delta_pct"] = None
+
+        stats_records = []
+        if not stats_df.empty:
+            for _, r in stats_df.iterrows():
+                stats_records.append({
+                    "parameter": r["parameter"],
+                    "display_name": r["display_name"],
+                    "unit": r["unit"],
+                    "count": int(r["count"]),
+                    "mean": _clean_num(r["mean"], 2),
+                    "std": _clean_num(r["std"], 2),
+                    "min": _clean_num(r["min"], 2),
+                    "max": _clean_num(r["max"], 2),
+                    "cv": _clean_num(r["cv"], 3),
+                })
+
+        viol_records = []
+        if not viol_df.empty:
+            for _, r in viol_df.iterrows():
+                viol_records.append({
+                    "parameter": r["parameter"],
+                    "display_name": r["display_name"],
+                    "safe_range": r["safe_range"],
+                    "unit": r["unit"],
+                    "latest_value": _clean_num(r["latest_value"], 2),
+                    "current_status": r["current_status"],
+                    "total_records": int(r["total_records"]),
+                    "normal_count": int(r["normal_count"]),
+                    "warning_count": int(r["warning_count"]),
+                    "critical_count": int(r["critical_count"]),
+                    "violation_percentage": _clean_num(r["violation_percentage"], 2),
+                })
+
+        # Out-of-range sample inspector (up to 15 rows per parameter)
+        oor_by_param: Dict[str, Any] = {}
+        for p in ALL_PARAMS:
+            if p not in eval_df.columns or p not in THRESHOLDS:
+                continue
+            cfg = THRESHOLDS[p]
+            mask = (eval_df[p] < cfg["min"]) | (eval_df[p] > cfg["max"])
+            sub_oor = eval_df.loc[mask]
+            total_oor = int(mask.sum())
+            rows_oor = []
+            for idx_r, r in sub_oor.head(15).iterrows():
+                rows_oor.append({
+                    "index": int(idx_r),
+                    "timestamp": r[ts_col].strftime("%Y-%m-%d %H:%M") if (ts_col and pd.notna(r.get(ts_col))) else f"Row {idx_r}",
+                    "value": _clean_num(r[p], 2),
+                    "status": evaluate_water_quality_status(p, float(r[p])),
+                    "anomaly": str(r.get("anomaly", "Normal")),
+                    "anomaly_score": _clean_num(r.get("anomaly_score", 0.0), 3),
+                })
+            oor_by_param[p] = {"total": total_oor, "samples": rows_oor}
+
+        # Anomaly Inspector samples (up to 25 rows) + global Z-score deviations
+        anom_rows = eval_df[eval_df["anomaly"] == "Anomaly"]
+        anom_samples = []
+        feat_list = [f for f in (iso_f or CORE_WATER_PARAMS) if f in eval_df.columns]
+        col_means = {f: float(eval_df[f].mean()) for f in feat_list}
+        col_stds = {f: max(1e-6, float(eval_df[f].std())) for f in feat_list}
+
+        for idx_r, r in anom_rows.head(25).iterrows():
+            vals_dict = {}
+            best_feat, best_z, best_val, best_mean, best_unit = "", -1.0, 0.0, 0.0, ""
+            for f in feat_list:
+                if pd.notna(r[f]):
+                    fv = float(r[f])
+                    vals_dict[f] = round(fv, 2)
+                    z = abs((fv - col_means[f]) / col_stds[f])
+                    if z > best_z:
+                        cfg_f = get_threshold_config(f)
+                        best_z = z
+                        best_feat = cfg_f["display_name"] if cfg_f else f.title()
+                        best_val = fv
+                        best_mean = col_means[f]
+                        best_unit = cfg_f["unit"] if cfg_f else ""
+            anom_samples.append({
+                "index": int(idx_r),
+                "timestamp": r[ts_col].strftime("%Y-%m-%d %H:%M") if (ts_col and pd.notna(r.get(ts_col))) else f"Index {idx_r}",
+                "anomaly_score": _clean_num(r.get("anomaly_score"), 3),
+                "values": vals_dict,
+                "top_driver": best_feat,
+                "top_z": round(best_z, 2),
+                "top_val": round(best_val, 2),
+                "top_mean": round(best_mean, 2),
+                "top_unit": best_unit,
             })
 
-        stats_records = [
-            {
-                "parameter": r["parameter"],
-                "display_name": r["display_name"],
-                "unit": r["unit"],
-                "count": int(r["count"]),
-                "mean": _clean_num(r["mean"], 2),
-                "std": _clean_num(r["std"], 2),
-                "min": _clean_num(r["min"], 2),
-                "max": _clean_num(r["max"], 2),
-                "cv": _clean_num(r["cv"], 3),
-            }
-            for _, r in stats_df.iterrows()
-        ] if not stats_df.empty else []
+        abn_df = summarize_abnormal_features(eval_df, feature_cols=feat_list)
+        abnormal_summary = []
+        if not abn_df.empty:
+            for _, r in abn_df.iterrows():
+                abnormal_summary.append({
+                    "display_name": r["display_name"],
+                    "normal_mean": _clean_num(r["normal_mean"], 2),
+                    "anomaly_mean": _clean_num(r["anomaly_mean"], 2),
+                    "mean_z": _clean_num(r["mean_z_score_deviation"], 2),
+                    "max_z": _clean_num(r["max_z_score_deviation"], 2),
+                })
 
-        viol_records = [
-            {
-                "parameter": r["parameter"],
-                "display_name": r["display_name"],
-                "safe_range": r["safe_range"],
-                "unit": r["unit"],
-                "latest_value": _clean_num(r.get("latest_value"), 2),
-                "current_status": r.get("current_status", "UNKNOWN"),
-                "total_records": int(r["total_records"]),
-                "normal_count": int(r["normal_count"]),
-                "warning_count": int(r["warning_count"]),
-                "critical_count": int(r["critical_count"]),
-                "violation_percentage": _clean_num(r["violation_percentage"], 2),
-            }
-            for _, r in viol_df.iterrows()
-        ] if not viol_df.empty else []
+        # Missing values breakdown
+        missing_counts = [
+            {"feature": str(col), "missing": int(cnt)}
+            for col, cnt in clean_df.isna().sum().items()
+        ]
 
-        # Out-of-range sample rows across core sensors (up to 40)
-        oor_rows = []
-        avail_core = [p for p in CORE_PARAMS if p in eval_df.columns]
-        if avail_core:
-            oor_mask = pd.Series(False, index=eval_df.index)
-            for p in avail_core:
-                cfg = THRESHOLDS[p]
-                oor_mask = oor_mask | (eval_df[p] < cfg["min"]) | (eval_df[p] > cfg["max"])
-            oor_slice = eval_df.loc[oor_mask].head(40)
-            for idx_r, r in oor_slice.iterrows():
-                rec = {"timestamp": _format_ts(r[ts_col]) if (ts_col and ts_col in r) else f"#{idx_r}"}
-                for p in avail_core:
-                    rec[p] = _clean_num(r.get(p), 2)
-                rec["anomaly"] = r.get("anomaly", "Normal")
-                oor_rows.append(rec)
-
-        # Missing counts & preview rows for Dataset Explorer
-        null_counts = [{"feature": str(c), "missing": int(v)} for c, v in clean_df.isna().sum().items()]
-        preview_cols = [c for c in ([ts_col] + list(THRESHOLDS.keys())) if c and c in clean_df.columns]
-        preview_cols = list(dict.fromkeys(preview_cols))[:10]
-        preview_rows = []
-        for idx_r, r in clean_df[preview_cols].head(30).iterrows():
-            rec = {}
-            for c in preview_cols:
-                rec[c] = _format_ts(r[c]) if c == ts_col else _clean_num(r[c], 2)
-            preview_rows.append(rec)
-
-        # Sampled distribution values (up to 250 values per numeric column)
-        distributions: Dict[str, List[float]] = {}
-        for p in avail_core:
-            vals = clean_df[p].dropna()
-            if not vals.empty:
-                if len(vals) > 250:
-                    vals = vals.sample(n=250, random_state=42)
-                distributions[p] = [_clean_num(v, 2) for v in vals.tolist()]
-
-        if ts_col and pd.api.types.is_datetime64_any_dtype(clean_df[ts_col]):
-            date_range = f"{clean_df[ts_col].min().strftime('%b %d, %Y')} → {clean_df[ts_col].max().strftime('%b %d, %Y')}"
+        # Windows for Live Monitoring
+        if ts_col and pd.api.types.is_datetime64_any_dtype(eval_df[ts_col]):
+            max_ts = eval_df[ts_col].max()
+            df_7d = eval_df[eval_df[ts_col] >= (max_ts - pd.Timedelta(days=7))]
+            df_30d = eval_df[eval_df[ts_col] >= (max_ts - pd.Timedelta(days=30))]
         else:
-            date_range = f"{len(clean_df):,} Sequential Readings"
+            df_7d = eval_df.tail(min(len(eval_df), 500))
+            df_30d = eval_df.tail(min(len(eval_df), 2500))
+
+        date_range = (
+            f"{clean_df[ts_col].min().strftime('%b %d, %Y')} → {clean_df[ts_col].max().strftime('%b %d, %Y')}"
+            if (ts_col and pd.api.types.is_datetime64_any_dtype(clean_df[ts_col]))
+            else f"{len(clean_df):,} Sequential Readings"
+        )
 
         datasets_payload.append({
             "id": item["pond_id"],
@@ -443,10 +425,9 @@ def main() -> None:
             "filename": item["filename"],
             "raw_rows": int(len(raw_df)),
             "clean_rows": int(len(clean_df)),
-            "column_count": int(len(clean_df.columns)),
-            "columns": [str(c) for c in clean_df.columns],
             "date_range": date_range,
             "anomaly_count": anom_count,
+            "total_evaluated": total_evaluated,
             "anomaly_pct": anom_pct,
             "health": {
                 "score": int(health["score"]),
@@ -459,9 +440,11 @@ def main() -> None:
                 "completeness_pct": round(100.0 - float(dq.get("missing_pct", 0.0)), 2),
                 "missing_cells": int(dq.get("missing_cells", 0)),
                 "missing_pct": _clean_num(dq.get("missing_pct"), 2),
-                "total_cells": int(dq.get("total_cells", 0)),
-                "invalid_values": int(dq.get("invalid_values", 0)),
                 "duplicate_rows": int(audit.get("duplicates_removed", 0)),
+                "invalid_values": int(dq.get("invalid_values", 0)),
+                "total_rows": int(dq.get("total_rows", len(clean_df))),
+                "total_cols": int(dq.get("total_cols", len(clean_df.columns))),
+                "total_cells": int(dq.get("total_cells", 0)),
             },
             "nutrient_health": {
                 "score": _clean_num(nutrient.get("nutrient_score"), 1),
@@ -473,28 +456,46 @@ def main() -> None:
                 "ammonia_mean": _clean_num(nutrient.get("ammonia_avg"), 2),
                 "ratio_str": nutrient.get("ratio_str", "N/A"),
             },
-            "kpis": kpis_enriched,
             "summary_narrative": summary_nl,
-            "alerts": alerts[:8],
+            "alerts": alerts,
             "insights": insights,
+            "kpis": kpis_list,
             "stats": stats_records,
             "violations": viol_records,
-            "correlation": _extract_correlation(clean_df),
-            "windows": _extract_windows(eval_df, ts_col),
-            "out_of_range_sample": oor_rows,
-            "anomaly_inspector": _extract_anomaly_inspector(eval_df, clean_df, iso_f, ts_col),
-            "do_eval": _extract_do_evaluation(clean_df, reg_m, reg_f, ts_col),
-            "explorer": {
-                "missing_counts": null_counts,
-                "preview_cols": preview_cols,
-                "preview_rows": preview_rows,
-                "distributions": distributions,
+            "timeseries": {
+                "all": _extract_series_block(eval_df, max_points=160),
+                "last_24": _extract_series_block(eval_df.tail(24), max_points=24),
+                "last_7d": _extract_series_block(df_7d, max_points=140),
+                "last_30d": _extract_series_block(df_30d, max_points=140),
             },
+            "oor_by_param": oor_by_param,
+            "correlation": _compute_correlation(clean_df),
+            "scatter_sample": _compute_scatter_sample(clean_df, max_points=200),
+            "do_eval": do_eval_payload,
+            "anomaly_inspector": anom_samples,
+            "abnormal_summary": abnormal_summary,
+            "missing_counts": missing_counts,
+            "histograms": _compute_histograms(clean_df),
+            "preview": _serialize_preview_rows(clean_df, limit=25),
         })
 
-    # Pond clustering + profiles
+    # Pond Profiles & KMeans Clustering
     profiles_df = aggregate_pond_profiles(data_dir)
     clustered_df, cluster_info, _, _ = cluster_ponds(profiles_df, n_clusters=3)
+
+    profiles_payload = []
+    if not profiles_df.empty:
+        for _, r in profiles_df.iterrows():
+            obj: Dict[str, Any] = {
+                "pond_id": str(r["pond_id"]),
+                "display_name": str(r["display_name"]),
+                "records_count": int(r["records_count"]),
+            }
+            for col in profiles_df.columns:
+                if col not in obj:
+                    obj[col] = _clean_num(r[col], 2)
+            profiles_payload.append(obj)
+
     clusters_payload = []
     if not clustered_df.empty and "pca_1" in clustered_df.columns:
         for _, r in clustered_df.iterrows():
@@ -506,7 +507,6 @@ def main() -> None:
                 "pca_1": _clean_num(r["pca_1"], 3),
                 "pca_2": _clean_num(r["pca_2"], 3),
                 "temperature_mean": _clean_num(r.get("temperature_mean"), 2),
-                "temperature_std": _clean_num(r.get("temperature_std"), 2),
                 "ph_mean": _clean_num(r.get("ph_mean"), 2),
                 "dissolved_oxygen_mean": _clean_num(r.get("dissolved_oxygen_mean"), 2),
                 "ammonia_mean": _clean_num(r.get("ammonia_mean"), 2),
@@ -514,11 +514,21 @@ def main() -> None:
                 "turbidity_mean": _clean_num(r.get("turbidity_mean"), 2),
             })
 
+    scaler_stats = {}
+    if iso_s is not None and iso_f:
+        scaler_stats = {
+            "features": iso_f,
+            "mean": [round(float(x), 4) for x in iso_s.mean_],
+            "scale": [round(float(x), 4) for x in iso_s.scale_],
+        }
+
     payload = {
         "generated_at": pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S"),
         "registry": registry,
         "thresholds": THRESHOLDS,
+        "isolation_scaler": scaler_stats,
         "datasets": datasets_payload,
+        "pond_profiles": profiles_payload,
         "pond_clusters": {
             "explained_variance_pct": cluster_info.get("explained_variance_pct"),
             "ponds": clusters_payload,
@@ -530,7 +540,7 @@ def main() -> None:
         json.dump(payload, f, separators=(",", ":"))
 
     size_kb = os.path.getsize(out_path) / 1024.0
-    print(f"Exported {len(datasets_payload)} full datasets, {len(clusters_payload)} pond profiles -> {out_path} ({size_kb:.1f} KB)")
+    print(f"Exported {len(datasets_payload)} datasets, {len(profiles_payload)} pond profiles -> {out_path} ({size_kb:.1f} KB)")
 
 
 if __name__ == "__main__":

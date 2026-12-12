@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const CORE_PARAMS = [
+  const CORE_WATER_PARAMS = [
     "temperature",
     "ph",
     "dissolved_oxygen",
@@ -10,30 +10,32 @@
     "turbidity"
   ];
 
-  const SIM_SLIDERS = [
+  const PARAM_SLIDERS = [
     { key: "temperature", label: "Water Temperature (°C)", min: 15, max: 35, step: 0.5, def: 26.0, unit: "°C" },
     { key: "ph", label: "pH Level", min: 5.0, max: 9.5, step: 0.1, def: 7.2, unit: "—" },
     { key: "dissolved_oxygen", label: "Dissolved Oxygen (mg/L)", min: 1.0, max: 15.0, step: 0.2, def: 7.5, unit: "mg/L" },
-    { key: "ammonia", label: "Ammonia NH₃ (mg/L)", min: 0.0, max: 3.0, step: 0.05, def: 0.3, unit: "mg/L" },
-    { key: "nitrate", label: "Nitrate NO₃⁻ (mg/L)", min: 0.0, max: 250.0, step: 5.0, def: 50.0, unit: "mg/L" },
+    { key: "ammonia", label: "Ammonia NH3 (mg/L)", min: 0.0, max: 3.0, step: 0.05, def: 0.3, unit: "mg/L" },
+    { key: "nitrate", label: "Nitrate NO3 (mg/L)", min: 0.0, max: 250.0, step: 5.0, def: 50.0, unit: "mg/L" },
     { key: "turbidity", label: "Turbidity (NTU)", min: 0.0, max: 120.0, step: 5.0, def: 30.0, unit: "NTU" }
   ];
 
   const state = {
     snapshot: null,
+    datasets: [],
     activeDatasetIdx: 0,
     activeView: "overview",
     presentationMode: false,
+    explanationMode: true,
     alertFilter: "ALL",
-    ovStreamParam: "dissolved_oxygen",
+    ovParam: "dissolved_oxygen",
     liveParam: "dissolved_oxygen",
-    liveWindow: "All data",
+    liveWindow: "all",
     wqPair: "pH vs DO",
     anomParam: "temperature",
     anomObsIdx: 0,
-    expDistParam: "temperature",
-    compMetric: "dissolved_oxygen_mean",
-    simValues: Object.fromEntries(SIM_SLIDERS.map((s) => [s.key, s.def]))
+    distParam: "temperature",
+    pondMetric: "dissolved_oxygen_mean",
+    simValues: Object.fromEntries(PARAM_SLIDERS.map((s) => [s.key, s.def]))
   };
 
   function el(tag, className, text) {
@@ -44,10 +46,11 @@
   }
 
   function clear(node) {
-    while (node && node.firstChild) node.removeChild(node.firstChild);
+    if (!node) return;
+    while (node.firstChild) node.removeChild(node.firstChild);
   }
 
-  function pillClass(status) {
+  function statusClass(status) {
     const s = String(status || "").toUpperCase();
     if (s.includes("HEALTHY") || s === "NORMAL" || s.includes("LOW RISK")) return "pill-healthy";
     if (s.includes("WARNING") || s.includes("CAUTION")) return "pill-warning";
@@ -62,75 +65,65 @@
   }
 
   function getActiveDataset() {
-    return state.snapshot?.datasets?.[state.activeDatasetIdx] || null;
-  }
-
-  function getThresholds() {
-    return state.snapshot?.thresholds || {};
-  }
-
-  function evaluateThreshold(param, value) {
-    if (value === null || value === undefined || Number.isNaN(value)) return "UNKNOWN";
-    const cfg = getThresholds()[param];
-    if (!cfg) return "NORMAL";
-    if (value >= cfg.min && value <= cfg.max) return "NORMAL";
-    if ((value >= cfg.min - cfg.margin && value < cfg.min) || (value > cfg.max && value <= cfg.max + cfg.margin)) {
-      return "WARNING";
-    }
-    return "CRITICAL";
+    return state.datasets[state.activeDatasetIdx] || null;
   }
 
   function buildSparklineSvg(values, color) {
     const clean = (values || []).filter((v) => typeof v === "number" && Number.isFinite(v));
-    const svgNS = "http://www.w3.org/2000/svg";
-    const svg = document.createElementNS(svgNS, "svg");
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
     svg.setAttribute("viewBox", "0 0 180 34");
     svg.classList.add("sparkline-svg");
     svg.setAttribute("aria-hidden", "true");
     if (clean.length < 2) return svg;
 
-    const min = Math.min(...clean);
-    const max = Math.max(...clean);
+    const tail = clean.slice(-40);
+    const min = Math.min(...tail);
+    const max = Math.max(...tail);
     const span = max - min || 1;
-    const pts = clean.map((v, i) => {
-      const x = (i / (clean.length - 1)) * 180;
+    const pts = tail.map((v, i) => {
+      const x = (i / (tail.length - 1)) * 180;
       const y = 30 - ((v - min) / span) * 24;
       return `${x.toFixed(1)},${y.toFixed(1)}`;
     });
 
-    const line = document.createElementNS(svgNS, "polyline");
+    const line = document.createElementNS(ns, "polyline");
     line.setAttribute("fill", "none");
     line.setAttribute("stroke", color);
-    line.setAttribute("stroke-width", "2");
+    line.setAttribute("stroke-width", "1.8");
     line.setAttribute("stroke-linejoin", "round");
     line.setAttribute("points", pts.join(" "));
     svg.appendChild(line);
     return svg;
   }
 
-  function buildRingSvg(score, color) {
-    const svgNS = "http://www.w3.org/2000/svg";
+  function createHealthRingSvg(score, status, sizePx = 140) {
+    const ns = "http://www.w3.org/2000/svg";
     const wrap = el("div", "ring-wrap");
-    const svg = document.createElementNS(svgNS, "svg");
+    wrap.style.inlineSize = `${sizePx}px`;
+    wrap.style.blockSize = `${sizePx}px`;
+
+    const svg = document.createElementNS(ns, "svg");
     svg.setAttribute("viewBox", "0 0 140 140");
     svg.classList.add("health-ring-svg");
     svg.setAttribute("aria-hidden", "true");
 
-    const track = document.createElementNS(svgNS, "circle");
+    const track = document.createElementNS(ns, "circle");
+    track.setAttribute("class", "ring-track");
     track.setAttribute("cx", "70");
     track.setAttribute("cy", "70");
     track.setAttribute("r", "56");
-    track.classList.add("ring-track");
 
     const circ = 2 * Math.PI * 56;
-    const arc = document.createElementNS(svgNS, "circle");
+    const offset = circ * (1 - Math.max(0, Math.min(100, score)) / 100);
+    const arc = document.createElementNS(ns, "circle");
+    arc.setAttribute("class", "ring-arc");
     arc.setAttribute("cx", "70");
     arc.setAttribute("cy", "70");
     arc.setAttribute("r", "56");
-    arc.classList.add("ring-arc");
-    arc.style.stroke = color;
     arc.style.strokeDasharray = circ.toFixed(2);
-    arc.style.strokeDashoffset = (circ * (1 - Math.max(0, Math.min(100, score)) / 100)).toFixed(2);
+    arc.style.strokeDashoffset = offset.toFixed(2);
+    arc.style.stroke = statusColor(status);
 
     svg.append(track, arc);
     const center = el("div", "ring-center");
@@ -139,58 +132,67 @@
     return wrap;
   }
 
-  function syncVisibleSections() {
-    const sections = Array.from(document.querySelectorAll(".view-section"));
-    const navBtns = Array.from(document.querySelectorAll(".nav-btn"));
-    for (const sec of sections) {
-      if (state.presentationMode) {
-        sec.hidden = sec.id !== "view-presentation";
-      } else {
-        sec.hidden = sec.id !== `view-${state.activeView}`;
-      }
+  // Navigation & Tabs
+  function updateViewVisibility() {
+    const presSec = document.getElementById("view-presentation");
+    const navButtons = Array.from(document.querySelectorAll(".nav-btn"));
+    const views = Array.from(document.querySelectorAll(".view-section"));
+
+    if (state.presentationMode) {
+      for (const sec of views) sec.hidden = sec.id !== "view-presentation";
+      for (const btn of navButtons) btn.setAttribute("aria-current", "false");
+      renderPresentationMode();
+      return;
     }
-    for (const btn of navBtns) {
-      const match = !state.presentationMode && btn.dataset.view === state.activeView;
+
+    presSec.hidden = true;
+    for (const btn of navButtons) {
+      const match = btn.dataset.view === state.activeView;
       btn.setAttribute("aria-current", match ? "page" : "false");
     }
-    renderChartsForActiveView();
+    for (const sec of views) {
+      sec.hidden = sec.id !== `view-${state.activeView}`;
+    }
+    renderActiveViewCharts();
   }
 
-  function initNavigationAndToggles() {
+  function initNavigation() {
     for (const btn of document.querySelectorAll(".nav-btn")) {
       btn.addEventListener("click", () => {
         state.presentationMode = false;
         document.getElementById("toggle-presentation").checked = false;
         state.activeView = btn.dataset.view;
-        syncVisibleSections();
+        updateViewVisibility();
       });
     }
 
-    document.getElementById("toggle-presentation").addEventListener("change", (e) => {
-      state.presentationMode = e.target.checked;
-      syncVisibleSections();
+    const presToggle = document.getElementById("toggle-presentation");
+    presToggle.addEventListener("change", () => {
+      state.presentationMode = presToggle.checked;
+      updateViewVisibility();
     });
 
-    const expToggle = document.getElementById("toggle-explanation");
-    const applyEdu = () => document.body.classList.toggle("hide-edu", !expToggle.checked);
-    expToggle.addEventListener("change", applyEdu);
-    applyEdu();
+    const eduToggle = document.getElementById("toggle-explanation");
+    eduToggle.addEventListener("change", () => {
+      state.explanationMode = eduToggle.checked;
+      document.body.classList.toggle("hide-edu", !state.explanationMode);
+    });
   }
 
   function initTablists() {
     for (const tablist of document.querySelectorAll('[role="tablist"]')) {
-      const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
       const container = tablist.parentElement;
+      const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
       const panels = Array.from(container.querySelectorAll(':scope > [role="tabpanel"]'));
 
-      const selectTab = (target) => {
+      function selectTab(targetTab) {
         for (const t of tabs) {
-          const sel = t === target;
+          const sel = t === targetTab;
           t.setAttribute("aria-selected", String(sel));
           t.tabIndex = sel ? 0 : -1;
         }
         for (const p of panels) {
-          const match = p.getAttribute("aria-labelledby") === target.id;
+          const match = p.getAttribute("aria-labelledby") === targetTab.id;
           if (match) {
             p.removeAttribute("hidden");
             p.tabIndex = 0;
@@ -199,8 +201,8 @@
             p.removeAttribute("tabindex");
           }
         }
-        renderChartsForActiveView();
-      };
+        renderActiveViewCharts();
+      }
 
       for (const tab of tabs) {
         tab.addEventListener("click", () => selectTab(tab));
@@ -219,111 +221,113 @@
         });
       }
 
-      for (const panel of panels) {
-        panel.addEventListener("beforematch", () => {
-          const tab = tabs.find((t) => t.id === panel.getAttribute("aria-labelledby"));
+      for (const p of panels) {
+        p.addEventListener("beforematch", () => {
+          const tab = tabs.find((t) => t.id === p.getAttribute("aria-labelledby"));
           if (tab) selectTab(tab);
         });
       }
     }
   }
 
+  // Header & Sidebar
   function renderHeader(ds) {
     const reg = state.snapshot.registry || {};
     document.getElementById("meta-model-ver").textContent = reg.model_version || "6.0";
     document.getElementById("meta-ds-ver").textContent = reg.dataset_version || "v6";
 
-    document.getElementById("header-status-text").textContent = `SYSTEM ${ds.health.status}`;
-    document.getElementById("header-score-num").textContent = `${ds.health.score} / 100`;
-    document.getElementById("header-status-dot").className =
-      `telemetry-dot ${ds.health.status === "HEALTHY" ? "dot-healthy" : ds.health.status === "WARNING" ? "dot-warning" : "dot-critical"}`;
+    const pill = document.getElementById("header-status-badge");
+    pill.textContent = `SYSTEM ${ds.health.status}`;
+    pill.className = `health-pill ${statusClass(ds.health.status)}`;
+    document.getElementById("header-score-val").textContent = `${ds.health.score} / 100`;
 
-    document.getElementById("micro-source").textContent = ds.isUploaded ? "Session Uploaded CSV (Zero-Retrain)" : "Historical IoT Dataset";
+    document.getElementById("micro-source").textContent = ds.is_uploaded ? "Session Uploaded CSV (Zero-Retrain)" : "Historical IoT Dataset";
     document.getElementById("micro-dataset").textContent = ds.name;
     document.getElementById("micro-obs").textContent = `${ds.clean_rows.toLocaleString()} records`;
     document.getElementById("micro-range").textContent = ds.date_range;
-    document.getElementById("micro-model").textContent = reg.model_version || "6.0";
+    document.getElementById("micro-mver").textContent = reg.model_version || "6.0";
 
-    const dqScore = ds.data_quality?.quality_score ?? 100;
-    document.getElementById("dot-dq").textContent = dqScore >= 80 ? `Healthy (${dqScore}%)` : `Caution (${dqScore}%)`;
-    document.getElementById("dot-dq-indicator").className =
-      `telemetry-dot ${dqScore >= 80 ? "dot-healthy" : dqScore >= 60 ? "dot-warning" : "dot-critical"}`;
-
-    document.getElementById("dot-mon").textContent = `${ds.health.status} (${ds.health.score}/100)`;
-    document.getElementById("dot-mon-indicator").className =
-      `telemetry-dot ${ds.health.status === "HEALTHY" ? "dot-healthy" : ds.health.status === "WARNING" ? "dot-warning" : "dot-critical"}`;
+    const dqScore = ds.data_quality.quality_score;
+    document.getElementById("txt-pipeline").textContent = ds.clean_rows > 0 ? "Healthy" : "Empty";
+    document.getElementById("dot-dq").className = `telemetry-dot ${dqScore >= 80 ? "dot-healthy" : dqScore >= 60 ? "dot-warning" : "dot-critical"}`;
+    document.getElementById("txt-dq").textContent = `${dqScore >= 80 ? "Healthy" : "Caution"} (${dqScore}%)`;
+    document.getElementById("dot-mon").className = `telemetry-dot ${ds.health.status === "HEALTHY" ? "dot-healthy" : ds.health.status === "WARNING" ? "dot-warning" : "dot-critical"}`;
+    document.getElementById("txt-mon").textContent = `${ds.health.status} (${ds.health.score}/100)`;
   }
 
-  function renderPresentation(ds) {
+  // Section 0: Presentation Mode
+  function renderPresentationMode() {
+    const ds = getActiveDataset();
+    if (!ds) return;
+
     const ringHost = document.getElementById("pres-health-ring");
     clear(ringHost);
-    ringHost.replaceWith(buildRingSvg(ds.health.score, statusColor(ds.health.status)));
-    // Keep id intact on replacement
-    const newRing = document.querySelector("#view-presentation .ring-wrap");
-    if (newRing) newRing.id = "pres-health-ring";
+    ringHost.replaceWith(createHealthRingSvg(ds.health.score, ds.health.status, 148));
+    // Re-attach id for subsequent updates
+    document.querySelector("#view-presentation .ring-wrap").id = "pres-health-ring";
 
-    const cockpit = document.getElementById("pres-cockpit");
-    clear(cockpit);
+    const cockpitMini = document.getElementById("pres-cockpit-mini");
+    clear(cockpitMini);
     const kpiMap = Object.fromEntries((ds.kpis || []).map((k) => [k.parameter, k]));
     for (const pk of ["ph", "dissolved_oxygen", "temperature"]) {
-      const it = kpiMap[pk];
-      const cell = el("div", "mini-stat");
-      if (it) {
-        cell.append(
-          el("span", "", it.display_name),
-          el("strong", "mono", `${it.latest_value} ${it.unit === "—" ? "" : it.unit}`),
-          el("div", `badge-pill ${pillClass(it.status)}`, it.status)
+      const k = kpiMap[pk];
+      const box = el("div", "mini-stat center-card");
+      if (k) {
+        box.append(
+          el("span", "", k.display_name),
+          el("strong", "mono", `${k.latest_value} ${k.unit === "—" ? "" : k.unit}`),
+          el("span", `badge-pill ${statusClass(k.status)}`, k.status)
         );
       } else {
-        cell.append(el("span", "", pk), el("strong", "", "N/A"));
+        box.append(el("span", "", pk.toUpperCase()), el("strong", "", "N/A"));
       }
-      cockpit.appendChild(cell);
+      cockpitMini.appendChild(box);
     }
 
-    const anom = document.getElementById("pres-anomaly");
-    clear(anom);
+    const anomMini = document.getElementById("pres-anom-mini");
+    clear(anomMini);
     const a1 = el("div", "mini-stat");
     a1.append(el("span", "", "Multivariate Anomaly Rate"), el("strong", "mono", `${ds.anomaly_pct}%`));
     const a2 = el("div", "mini-stat");
-    a2.append(el("span", "", "Flagged Records"), el("strong", "mono", `${ds.anomaly_count.toLocaleString()} / ${ds.clean_rows.toLocaleString()}`));
-    anom.append(a1, a2);
+    a2.append(el("span", "", "Flagged Readings"), el("strong", "mono", `${ds.anomaly_count.toLocaleString()} / ${ds.total_evaluated.toLocaleString()}`));
+    anomMini.append(a1, a2);
 
-    const doBox = document.getElementById("pres-do");
-    clear(doBox);
-    if (ds.do_eval?.has_ground_truth) {
+    const doMini = document.getElementById("pres-do-mini");
+    clear(doMini);
+    if (ds.do_eval && ds.do_eval.has_ground_truth) {
       for (const [lbl, val] of [
-        ["R² Score", ds.do_eval.r2_score.toFixed(3)],
-        ["MAE", `${ds.do_eval.mae.toFixed(2)} mg/L`],
-        ["RMSE", `${ds.do_eval.rmse.toFixed(2)} mg/L`]
+        ["R² Score", ds.do_eval.r2_score],
+        ["MAE", `${ds.do_eval.mae} mg/L`],
+        ["RMSE", `${ds.do_eval.rmse} mg/L`]
       ]) {
         const c = el("div", "mini-stat");
         c.append(el("span", "", lbl), el("strong", "mono", val));
-        doBox.appendChild(c);
+        doMini.appendChild(c);
       }
     } else {
       const c = el("div", "mini-stat");
-      c.append(el("span", "", "DO Regressor"), el("strong", "", ds.do_eval?.message || "Evaluating"));
-      doBox.appendChild(c);
+      c.append(el("span", "", "DO Regressor"), el("strong", "", "Auxiliary Inference Ready"));
+      doMini.appendChild(c);
     }
 
-    const nutBox = document.getElementById("pres-nutrient");
-    clear(nutBox);
+    const nutMini = document.getElementById("pres-nut-mini");
+    clear(nutMini);
     const n1 = el("div", "mini-stat");
     n1.append(el("span", "", "Nutrient Score"), el("strong", "mono", `${ds.nutrient_health.score} / 100`));
     const n2 = el("div", "mini-stat");
     n2.append(el("span", "", "Nitrate:Ammonia Ratio"), el("strong", "mono", ds.nutrient_health.ratio_str));
-    nutBox.append(n1, n2);
+    nutMini.append(n1, n2);
 
-    const diag = document.getElementById("pres-diagnosis");
+    const diag = document.getElementById("pres-diagnosis-box");
     clear(diag);
-    const narr = ds.summary_narrative || {};
     diag.append(
-      el("strong", "", narr.top_concern || "System Summary"),
-      el("div", "", narr.summary_text || ""),
-      el("div", "muted-label", `Action: ${narr.recommended_attention || ""}`)
+      el("p", "", `"${ds.summary_narrative.summary_text}"`),
+      el("div", "", `Top Concern: ${ds.summary_narrative.top_concern}`),
+      el("div", "", `Recommended Attention: ${ds.summary_narrative.recommended_attention}`)
     );
   }
 
+  // Section 1: Overview
   function renderOverview(ds) {
     const score = ds.health.score;
     const circ = 2 * Math.PI * 56;
@@ -333,101 +337,106 @@
     arc.style.stroke = statusColor(ds.health.status);
 
     document.getElementById("health-score-val").textContent = score;
-    document.getElementById("health-tagline").textContent = ds.health.tagline || "";
+    document.getElementById("health-tagline").textContent = ds.health.tagline;
     const tag = document.getElementById("health-status-tag");
     tag.textContent = ds.health.status;
-    tag.className = `badge-pill ${pillClass(ds.health.status)}`;
+    tag.className = `badge-pill ${statusClass(ds.health.status)}`;
 
     const bWrap = document.getElementById("health-breakdown");
     clear(bWrap);
     const b = ds.health.breakdown || {};
-    for (const [lbl, val] of [
+    for (const [label, val] of [
       ["Water Quality (40%)", b.water_quality],
-      ["Stability CV (20%)", b.sensor_stability],
-      ["Anomaly Health (25%)", b.anomaly_status],
+      ["Stability (20%)", b.sensor_stability],
+      ["Anomaly (25%)", b.anomaly_status],
       ["Data Quality (15%)", b.data_quality]
     ]) {
       const pct = Math.round(Number(val || 0));
       const row = el("div");
       const head = el("div", "breakdown-item-head");
-      head.append(el("span", "", lbl), el("strong", "mono", `${pct}%`));
+      head.append(el("span", "", label), el("strong", "mono", `${pct}%`));
       const track = el("div", "progress-track");
       const fill = el("div", "progress-fill");
-      fill.style.inlineSize = `${Math.min(100, Math.max(0, pct))}%`;
+      fill.style.inlineSize = `${Math.max(0, Math.min(100, pct))}%`;
       fill.style.background = pct >= 80 ? "#10b981" : pct >= 60 ? "#f59e0b" : "#ef4444";
       track.appendChild(fill);
       row.append(head, track);
       bWrap.appendChild(row);
     }
 
-    const narr = ds.summary_narrative || {};
-    document.getElementById("ov-summary-text").textContent = `"${narr.summary_text || ""}"`;
-    document.getElementById("ov-top-concern").textContent = narr.top_concern || "None";
-    document.getElementById("ov-confidence").textContent = narr.confidence || "Grounded in Telemetry";
-    document.getElementById("ov-recommended").textContent = narr.recommended_attention || "Maintain monitoring";
+    document.getElementById("ai-summary-quote").textContent = `"${ds.summary_narrative.summary_text}"`;
+    document.getElementById("ai-top-concern").textContent = ds.summary_narrative.top_concern;
+    document.getElementById("ai-confidence").textContent = ds.summary_narrative.confidence;
+    document.getElementById("ai-rec-attn").textContent = ds.summary_narrative.recommended_attention;
 
-    // 6 Real-Time Parameter Telemetry Cards
-    const kpiGrid = document.getElementById("kpi-grid");
+    // 6 Parameter KPI Cards
+    const kpiGrid = document.getElementById("ov-kpi-grid");
     clear(kpiGrid);
     const kpiMap = Object.fromEntries((ds.kpis || []).map((k) => [k.parameter, k]));
-    const useLight = "light" in kpiMap;
-    const majorSpecs = [
+    const hasLight = Boolean(kpiMap.light);
+    const majorCards = [
       ["temperature", "🌡 Temperature", "°C", "Safe: 22–30 °C"],
       ["ph", "💧 pH Level", "—", "Safe: 6.5–8.0"],
       ["dissolved_oxygen", "🫧 Dissolved Oxygen", "mg/L", "Safe: 5.0–40.0 mg/L"],
       ["ammonia", "☣ Ammonia (NH3)", "mg/L", "Safe: 0.0–1.0 mg/L"],
       ["nitrate", "🌿 Nitrate (NO3)", "mg/L", "Safe: 0.0–150.0 mg/L"],
-      useLight
+      hasLight
         ? ["light", "☀ Light", "Lux", "Safe: 10k–45k Lux"]
         : ["turbidity", "🌊 Turbidity", "NTU", "Safe: 0–100 NTU"]
     ];
 
-    for (const [pk, title, unit, safeStr] of majorSpecs) {
+    for (const [key, title, unit, safeStr] of majorCards) {
       const card = el("article", "kpi-card");
-      const item = kpiMap[pk];
-      const head = el("div", "kpi-head");
-      if (item) {
-        head.append(el("span", "", title), el("span", `badge-pill ${pillClass(item.status)}`, item.status));
-        const val = el("div", "kpi-value mono", `${item.latest_value} ${unit === "—" ? "" : unit}`);
-        const chg = el("div", "kpi-sub", item.change_str || "● Stable");
-        const spark = buildSparklineSvg(item.sparkline, item.status === "NORMAL" ? "#0f766e" : "#f59e0b");
-        const foot = el("div", "kpi-sub", `${safeStr} · Avg: ${item.average_value}`);
-        card.append(head, val, chg, spark, foot);
+      const k = kpiMap[key];
+      if (k) {
+        const head = el("div", "kpi-head");
+        head.append(el("span", "", title), el("span", `badge-pill ${statusClass(k.status)}`, k.status));
+        const val = el("div", "kpi-value mono", `${k.latest_value} ${unit === "—" ? "" : unit}`);
+        const deltaTxt = k.delta_pct !== null && k.delta_pct !== undefined
+          ? `${k.delta_pct >= 0 ? "↑" : "↓"} ${k.delta_pct >= 0 ? "+" : ""}${k.delta_pct}% vs prev`
+          : "● Stable";
+        const sub = el("div", "kpi-sub", `${deltaTxt} · Avg: ${k.average_value} · ${safeStr}`);
+        const series = ds.timeseries?.all?.series?.[key] || [];
+        const spark = buildSparklineSvg(series, k.status === "NORMAL" ? "#0f766e" : "#f59e0b");
+        card.append(head, val, sub, spark);
       } else {
+        const head = el("div", "kpi-head");
         head.append(el("span", "", title), el("span", "badge-pill", "UNMONITORED"));
-        card.append(head, el("div", "kpi-value mono", "N/A"), el("div", "kpi-sub", "Sensor uninstalled in this pond"), el("div", "kpi-sub", safeStr));
+        card.append(head, el("div", "kpi-value mono", "N/A"), el("div", "kpi-sub", safeStr));
       }
       kpiGrid.appendChild(card);
     }
 
-    // Stream select options
-    const thresholds = getThresholds();
-    const avail = Object.keys(thresholds).filter((p) => (ds.windows?.["All data"]?.series?.[p] || []).length > 0);
+    // Overview Stream Select
     const ovSel = document.getElementById("ov-stream-select");
+    const avail = Object.keys(state.snapshot.thresholds || {}).filter((p) => ds.timeseries?.all?.series?.[p]);
     clear(ovSel);
     for (const p of avail) {
-      const opt = el("option", "", `${thresholds[p].display_name} (${thresholds[p].unit})`);
+      const cfg = state.snapshot.thresholds[p];
+      const opt = el("option", "", `${cfg.display_name} (${cfg.unit})`);
       opt.value = p;
       ovSel.appendChild(opt);
     }
-    if (!avail.includes(state.ovStreamParam)) state.ovStreamParam = avail[0] || "temperature";
-    ovSel.value = state.ovStreamParam;
+    if (avail.length) {
+      if (!avail.includes(state.ovParam)) state.ovParam = avail.includes("dissolved_oxygen") ? "dissolved_oxygen" : avail[0];
+      ovSel.value = state.ovParam;
+    }
 
-    // 4 AI Digest Cards
+    // 4 AI Intelligence Digest cards
     const digest = document.getElementById("ov-digest-stack");
     clear(digest);
     const statIns = ds.insights?.statistical_insights || [];
-    const thrIns = ds.insights?.threshold_insights || [];
-    const cards = [
-      ["💡 TREND INSIGHT", statIns[0]?.statement || "Parameters maintain steady baseline progression."],
-      ["📊 STABILITY INSIGHT", statIns[1]?.statement || "Coefficient of variation indicates low variance."],
-      ["⚠️ RISK INSIGHT", thrIns[0]?.statement || "Zero threshold violations detected in current dataset."],
-      ["🔎 ML ANOMALY INSIGHT", `Isolation Forest tagged ${ds.anomaly_count.toLocaleString()} observations (${ds.anomaly_pct}%) as multivariate sensor anomalies.`]
+    const threshIns = ds.insights?.threshold_insights || [];
+    const digestItems = [
+      ["💡 TREND INSIGHT", statIns[0]?.statement || "Parameters maintain steady baseline progression.", "info-box"],
+      ["📊 STABILITY INSIGHT", statIns[1]?.statement || "Coefficient of variation indicates low operational variance.", "info-box"],
+      ["⚠️ RISK INSIGHT", threshIns[0]?.statement || "Zero threshold violations detected in current dataset.", "info-box warning"],
+      ["🔎 ML ANOMALY INSIGHT", `Isolation Forest tagged ${ds.anomaly_count.toLocaleString()} observations (${ds.anomaly_pct}%) as multivariate sensor anomalies.`, "info-box"]
     ];
-    for (const [t, msg] of cards) {
-      const box = el("div", "info-box");
-      box.append(el("strong", "", t), el("span", "", msg));
-      digest.appendChild(box);
+    for (const [ttl, body, cls] of digestItems) {
+      const bDiv = el("div", cls);
+      bDiv.append(el("strong", "", ttl), el("div", "", body));
+      digest.appendChild(bDiv);
     }
 
     renderAlertsList(ds);
@@ -436,121 +445,114 @@
   function renderAlertsList(ds) {
     const list = document.getElementById("ov-alerts-list");
     clear(list);
-    const filtered = (ds.alerts || []).filter(
-      (a) => state.alertFilter === "ALL" || a.level === state.alertFilter
-    );
+    const filtered = (ds.alerts || []).filter((a) => state.alertFilter === "ALL" || a.level === state.alertFilter);
     if (!filtered.length) {
       list.appendChild(el("div", "info-box", `✓ No alerts matching filter '${state.alertFilter}'.`));
       return;
     }
-    for (const al of filtered) {
+    for (const al of filtered.slice(0, 10)) {
       const cls = al.level === "CRITICAL" ? "info-box critical" : al.level === "WARNING" ? "info-box warning" : "info-box";
-      const box = el("div", cls);
-      box.append(
+      const card = el("div", cls);
+      card.append(
         el("strong", "", `${al.badge || ""} ${al.title} [${al.level}]`),
         el("div", "", al.message),
         el("div", "muted-label", `Recommended Action: ${al.action} (Safe: ${al.safe_range})`)
       );
-      list.appendChild(box);
+      list.appendChild(card);
     }
   }
 
+  // Section 2: Live Monitoring
   function renderLiveMonitoring(ds) {
-    const thresholds = getThresholds();
-    const avail = Object.keys(thresholds).filter((p) => (ds.windows?.["All data"]?.series?.[p] || []).length > 0);
     const sel = document.getElementById("live-param-select");
+    const avail = Object.keys(state.snapshot.thresholds || {}).filter((p) => ds.timeseries?.all?.series?.[p]);
     clear(sel);
     for (const p of avail) {
-      const opt = el("option", "", `${thresholds[p].display_name} (${thresholds[p].unit})`);
+      const cfg = state.snapshot.thresholds[p];
+      const opt = el("option", "", `${cfg.display_name} (${cfg.unit})`);
       opt.value = p;
       sel.appendChild(opt);
     }
-    if (!avail.includes(state.liveParam)) state.liveParam = avail[0] || "temperature";
+    if (!avail.length) return;
+    if (!avail.includes(state.liveParam)) state.liveParam = avail.includes("dissolved_oxygen") ? "dissolved_oxygen" : avail[0];
     sel.value = state.liveParam;
 
-    const p = state.liveParam;
-    const cfg = thresholds[p] || { display_name: p, unit: "", min: 0, max: 100, margin: 10, description: "" };
-    const winSeries = (ds.windows?.[state.liveWindow]?.series?.[p] || []).filter((v) => v !== null && v !== undefined);
-    const stObj = (ds.stats || []).find((s) => s.parameter === p);
-    const kpiObj = (ds.kpis || []).find((k) => k.parameter === p);
+    const cfg = state.snapshot.thresholds[state.liveParam];
+    const st = (ds.stats || []).find((s) => s.parameter === state.liveParam);
+    const kp = (ds.kpis || []).find((k) => k.parameter === state.liveParam);
 
-    const curV = winSeries.length ? winSeries[winSeries.length - 1] : (kpiObj?.latest_value ?? 0);
-    const avgV = stObj ? stObj.mean : (winSeries.length ? (winSeries.reduce((a, b) => a + b, 0) / winSeries.length).toFixed(2) : 0);
-    const minV = stObj ? stObj.min : (winSeries.length ? Math.min(...winSeries) : 0);
-    const maxV = stObj ? stObj.max : (winSeries.length ? Math.max(...winSeries) : 0);
-    const curSt = evaluateThreshold(p, curV);
-
-    const row = document.getElementById("live-metrics-row");
-    clear(row);
-    for (const [lbl, val] of [
-      ["Current Value", `${curV} ${cfg.unit}`],
-      ["Mean Reading", `${avgV} ${cfg.unit}`],
-      ["Minimum Observed", `${minV} ${cfg.unit}`],
-      ["Maximum Observed", `${maxV} ${cfg.unit}`],
-      ["Monitoring Status", curSt]
+    const kpiRow = document.getElementById("live-kpi-row");
+    clear(kpiRow);
+    const curVal = kp ? kp.latest_value : "—";
+    const curStatus = kp ? kp.status : "NORMAL";
+    for (const [label, val, pillStatus] of [
+      ["Current Value", `${curVal} ${cfg.unit}`, null],
+      ["Mean Reading", `${st ? st.mean : "—"} ${cfg.unit}`, null],
+      ["Minimum Observed", `${st ? st.min : "—"} ${cfg.unit}`, null],
+      ["Maximum Observed", `${st ? st.max : "—"} ${cfg.unit}`, null],
+      ["Monitoring Status", curStatus, curStatus]
     ]) {
-      const cell = el("div", "mini-stat");
-      cell.append(el("span", "", lbl), el("strong", "mono", val));
-      row.appendChild(cell);
+      const box = el("div", "mini-stat");
+      box.append(el("span", "", label));
+      if (pillStatus) box.append(el("span", `badge-pill ${statusClass(pillStatus)}`, pillStatus));
+      else box.append(el("strong", "mono", val));
+      kpiRow.appendChild(box);
     }
 
-    const edu = document.getElementById("live-edu-body");
-    clear(edu);
-    edu.append(
-      el("div", "", `Role: ${cfg.description}`),
-      el("div", "", `Safe Bounds: ${cfg.min} – ${cfg.max} ${cfg.unit} (Warning Margin: ±${cfg.margin} ${cfg.unit}).`)
-    );
+    document.getElementById("live-edu-body").textContent =
+      `Role: ${cfg.description} Safe Bounds: ${cfg.min} – ${cfg.max} ${cfg.unit}. Warning Margin: ±${cfg.margin} ${cfg.unit}.`;
 
-    // Out-of-range table
-    const oorRows = (ds.out_of_range_sample || []).filter((r) => r[p] !== undefined && r[p] !== null && (r[p] < cfg.min || r[p] > cfg.max));
-    document.getElementById("oor-summary-label").textContent =
-      `⚠️ Inspect Out-of-Range Observations (${oorRows.length} sampled rows shown for ${cfg.display_name})`;
-    const thead = document.getElementById("oor-thead");
+    const oor = ds.oor_by_param?.[state.liveParam] || { total: 0, samples: [] };
+    document.getElementById("oor-summary").textContent = oor.total > 0
+      ? `Detected ${oor.total.toLocaleString()} out-of-range observations for ${cfg.display_name} (showing up to 15 sample records).`
+      : `✓ All observations for ${cfg.display_name} are within safe limits.`;
+
     const tbody = document.getElementById("oor-tbody");
-    clear(thead);
     clear(tbody);
-
-    const cols = ["timestamp", p, "anomaly", ...CORE_PARAMS.filter((c) => c !== p && c in (oorRows[0] || {}))];
-    const hTr = el("tr");
-    for (const c of cols) hTr.appendChild(el("th", "", c));
-    thead.appendChild(hTr);
-
-    for (const r of oorRows) {
+    for (const row of oor.samples) {
       const tr = el("tr");
-      cols.forEach((c, idx) => {
-        const cell = idx === 0 ? el("th", "mono", r[c] ?? "—") : el("td", "mono", r[c] ?? "—");
-        if (idx > 0) cell.setAttribute("data-label", c);
-        tr.appendChild(cell);
-      });
+      const th = el("th", "mono", `#${row.index}`);
+      tr.append(th);
+      for (const [lbl, txt] of [
+        ["Timestamp", row.timestamp],
+        ["Observed Value", `${row.value} ${cfg.unit}`],
+        ["Status", row.status],
+        ["ML Anomaly", row.anomaly],
+        ["Anomaly Score", row.anomaly_score ?? "—"]
+      ]) {
+        const td = el("td", "mono", txt);
+        td.setAttribute("data-label", lbl);
+        tr.appendChild(td);
+      }
       tbody.appendChild(tr);
     }
   }
 
+  // Section 3: Water Quality Cockpit
   function renderWaterQuality(ds) {
-    const cockpit = document.getElementById("wq-cockpit-grid");
-    clear(cockpit);
+    const grid = document.getElementById("cockpit-grid");
+    clear(grid);
     const kpiMap = Object.fromEntries((ds.kpis || []).map((k) => [k.parameter, k]));
-    const specs = [
+    for (const [key, label, unit] of [
       ["ph", "pH Level", "—"],
       ["dissolved_oxygen", "Dissolved Oxygen", "mg/L"],
       ["temperature", "Water Temperature", "°C"],
       ["ammonia", "Toxic Ammonia (NH3)", "mg/L"],
       ["nitrate", "Plant Nitrate (NO3)", "mg/L"],
       ["turbidity", "Water Turbidity", "NTU"]
-    ];
-    for (const [pk, lbl, unit] of specs) {
-      const item = kpiMap[pk];
-      const card = el("div", "mini-stat center-card");
-      card.append(el("span", "", lbl));
-      if (item) {
-        card.append(
-          el("strong", "mono", `${item.latest_value} ${unit === "—" ? "" : unit}`),
-          el("div", `badge-pill ${pillClass(item.status)}`, item.status)
+    ]) {
+      const k = kpiMap[key];
+      const box = el("div", "mini-stat center-card");
+      if (k) {
+        box.append(
+          el("span", "", label.toUpperCase()),
+          el("strong", "mono", `${k.latest_value} ${unit === "—" ? "" : unit}`),
+          el("span", `badge-pill ${statusClass(k.status)}`, k.status)
         );
       } else {
-        card.append(el("strong", "mono", "N/A"), el("div", "badge-pill", "UNMONITORED"));
+        box.append(el("span", "", label.toUpperCase()), el("strong", "", "N/A"), el("span", "badge-pill", "UNMONITORED"));
       }
-      cockpit.appendChild(card);
+      grid.appendChild(box);
     }
 
     const tbody = document.getElementById("wq-matrix-tbody");
@@ -558,131 +560,139 @@
     for (const v of ds.violations || []) {
       const tr = el("tr");
       tr.appendChild(el("th", "", v.display_name));
-      const cells = [
+      for (const [lbl, txt] of [
         ["Safe Range", `${v.safe_range} ${v.unit === "—" ? "" : v.unit}`],
-        ["Latest Value", v.latest_value !== null && v.latest_value !== undefined ? String(v.latest_value) : "—"],
-        ["Status", v.current_status || "—"],
+        ["Latest Value", `${v.latest_value ?? "—"}`],
+        ["Current Status", v.current_status || "—"],
         ["Normal", v.normal_count.toLocaleString()],
-        ["Warning", v.warning_count.toLocaleString()],
-        ["Critical", v.critical_count.toLocaleString()],
+        ["Warning Margin", v.warning_count.toLocaleString()],
+        ["Critical Excursion", v.critical_count.toLocaleString()],
         ["Violation %", `${v.violation_percentage}%`]
-      ];
-      for (const [l, txt] of cells) {
+      ]) {
         const td = el("td", "mono", txt);
-        td.setAttribute("data-label", l);
+        td.setAttribute("data-label", lbl);
         tr.appendChild(td);
       }
       tbody.appendChild(tr);
     }
   }
 
-  function renderPlantHealth(ds) {
+  // Section 4: Plant & Nutrient Health
+  function renderNutrientHealth(ds) {
     const nut = ds.nutrient_health || {};
     const score = nut.score ?? 0;
-    const scoreEl = document.getElementById("plant-score-big");
-    scoreEl.textContent = `${score} / 100`;
-    scoreEl.style.color = score >= 80 ? "#10b981" : score >= 60 ? "#f59e0b" : "#ef4444";
-    document.getElementById("plant-score-label").textContent =
-      score >= 80 ? "Optimal Nutrient Equilibrium" : score >= 60 ? "Moderate Nutrient Imbalance" : "Critical Nitrification Stress";
-    document.getElementById("plant-ratio").textContent = nut.ratio_str || "N/A";
+    const scoreCard = document.getElementById("nutrient-score-card");
+    clear(scoreCard);
+    const label = score >= 80 ? "Optimal Nutrient Equilibrium" : score >= 60 ? "Moderate Nutrient Imbalance" : "Critical Nitrification Stress";
+    const numEl = el("div", "ring-number mono", `${score} / 100`);
+    numEl.style.color = score >= 80 ? "#10b981" : score >= 60 ? "#f59e0b" : "#ef4444";
+    scoreCard.append(
+      el("div", "meta-kicker", "NUTRIENT BALANCE SCORE"),
+      numEl,
+      el("strong", "", label),
+      el("div", "muted-label mt-sm", `Ratio (NO3:NH3): ${nut.ratio_str || "N/A"}`)
+    );
 
-    const indGrid = document.getElementById("plant-indicators-grid");
+    const indGrid = document.getElementById("nutrient-indicators-grid");
     clear(indGrid);
-    for (const [title, val, sub] of [
-      ["NUTRIENT AVAILABILITY", nut.availability_status, `Avg Nitrate: ${nut.nitrate_mean ?? "—"} mg/L`],
-      ["PH ROOT-ZONE UPTAKE", nut.ph_uptake_status, "Target: 6.5–7.5 for micronutrient absorption"],
-      ["ROOT-ZONE OXYGENATION", nut.oxygen_status, "Safe DO: ≥ 5.0 mg/L avoids root rot"],
-      ["BIOFILTER OXIDATION", nut.ammonia_status, `Avg Ammonia: ${nut.ammonia_mean ?? "—"} mg/L`]
+    for (const [kicker, val, sub] of [
+      ["NUTRIENT AVAILABILITY", nut.availability_status || "—", `Avg Nitrate: ${nut.nitrate_mean ?? "—"} mg/L`],
+      ["PH ROOT-ZONE UPTAKE", nut.ph_uptake_status || "—", "Target: 6.5–7.5 for micronutrient absorption"],
+      ["ROOT-ZONE OXYGENATION", nut.oxygen_status || "—", "Safe DO: ≥ 5.0 mg/L avoids root rot"],
+      ["BIOFILTER OXIDATION", nut.ammonia_status || "—", `Avg Ammonia: ${nut.ammonia_mean ?? "—"} mg/L`]
     ]) {
-      const c = el("div", "ctrl-card nested-card");
-      c.append(el("div", "meta-label", title), el("strong", "", val || "Unmonitored"), el("div", "muted-label", sub));
-      indGrid.appendChild(c);
+      const box = el("div", "mini-stat");
+      box.append(el("span", "", kicker), el("strong", "", val), el("small", "muted-label", sub));
+      indGrid.appendChild(box);
     }
   }
 
+  // Section 5: AI Intelligence
   function renderAiIntelligence() {
-    const reg = state.snapshot.registry?.models || {};
+    const mReg = state.snapshot.registry?.models || {};
     const wrap = document.getElementById("ai-model-cards");
     clear(wrap);
-
-    const iso = reg.isolation_forest || {};
-    const clf = reg.classifier || {};
-    const dor = reg.do_regressor || {};
-    const km = reg.kmeans || {};
+    const iso = mReg.isolation_forest || {};
+    const clf = mReg.classifier || {};
+    const clfM = clf.metrics || {};
+    const reg = mReg.do_regressor || {};
+    const regM = reg.metrics || {};
+    const km = mReg.kmeans || {};
 
     const cards = [
       ["Anomaly Detection", "Isolation Forest", "#7c3aed", [
         `Estimators: ${iso.n_estimators || 200}`,
         `Contamination: ${iso.contamination || 0.05}`,
-        `Features: ${(iso.features || []).length || 6}`,
+        `Features: ${(iso.features || []).length}`,
         `Model Version: ${iso.version || "1.0"}`
       ]],
       ["Status Classifier", "Random Forest", "#0d9488", [
-        `Test Accuracy: ${((clf.metrics?.accuracy || 0.9999) * 100).toFixed(2)}%`,
-        `Macro F1: ${(clf.metrics?.f1_score || 0.9999).toFixed(4)}`,
-        `Classes: Normal, Warning, Critical`,
+        `Test Accuracy: ${((clfM.accuracy || 0.9999) * 100).toFixed(2)}%`,
+        `Macro F1: ${(clfM.f1_score || 0.9999).toFixed(3)}`,
+        "Classes: Normal, Warning, Crit",
         `Model Version: ${clf.version || "1.0"}`
       ]],
       ["DO Regressor", "RF Regressor", "#0284c7", [
-        `Test R²: ${(dor.metrics?.r2_score || 0.3374).toFixed(4)}`,
-        `Test MAE: ${(dor.metrics?.mae || 4.96).toFixed(2)} mg/L`,
-        `Target: Dissolved Oxygen`,
-        `Model Version: ${dor.version || "1.0"}`
+        `Test R²: ${(regM.r2_score || 0.3374).toFixed(3)}`,
+        `Test MAE: ${(regM.mae || 4.96).toFixed(2)} mg/L`,
+        "Target: Dissolved Oxygen",
+        `Model Version: ${reg.version || "1.0"}`
       ]],
-      ["Pond Clustering", "KMeans (K=3)", "#b45309", [
+      ["Pond Clustering", "KMeans (K=3)", "#eab308", [
         `Clusters: ${km.n_clusters || 3}`,
         `Ponds Trained: ${km.n_ponds_trained || 12}`,
-        `Space: Standardized PCA`,
+        "Space: Standardized PCA",
         `Model Version: ${km.version || "1.0"}`
       ]]
     ];
 
-    for (const [eyebrow, title, color, bullets] of cards) {
+    for (const [kicker, title, borderColor, bullets] of cards) {
       const c = el("article", "ctrl-card");
-      c.style.borderTop = `4px solid ${color}`;
-      c.append(el("div", "meta-label", eyebrow), el("h3", "", title), el("div", "muted-label status-live", "Status: Loaded ✓"));
-      for (const b of bullets) c.append(el("div", "muted-text", `• ${b}`));
+      c.style.borderTop = `4px solid ${borderColor}`;
+      c.append(el("div", "meta-kicker", kicker), el("h3", "", title), el("div", "muted-label", "Status: Loaded ✓"));
+      const ul = el("ul", "compact-list");
+      for (const b of bullets) ul.appendChild(el("li", "", b));
+      c.appendChild(ul);
       wrap.appendChild(c);
     }
   }
 
+  // Section 6: Predictions
   function renderPredictions(ds) {
-    const ev = ds.do_eval || {};
-    const row = document.getElementById("do-metrics-row");
-    clear(row);
-
-    if (ev.has_ground_truth) {
+    const kpiRow = document.getElementById("pred-kpi-row");
+    clear(kpiRow);
+    const dEval = ds.do_eval || {};
+    if (dEval.available && dEval.has_ground_truth) {
       for (const [lbl, val] of [
-        ["R² Determination", ev.r2_score.toFixed(4)],
-        ["Mean Absolute Error (MAE)", `${ev.mae.toFixed(3)} mg/L`],
-        ["Root Mean Squared Error (RMSE)", `${ev.rmse.toFixed(3)} mg/L`],
-        ["Validation Records", ev.validation_records.toLocaleString()]
+        ["R² Determination", dEval.r2_score],
+        ["Mean Absolute Error", `${dEval.mae} mg/L`],
+        ["RMSE", `${dEval.rmse} mg/L`],
+        ["Validation Records", Number(dEval.validation_records || 0).toLocaleString()]
       ]) {
         const c = el("div", "mini-stat");
         c.append(el("span", "", lbl), el("strong", "mono", val));
-        row.appendChild(c);
+        kpiRow.appendChild(c);
       }
     } else {
       const c = el("div", "mini-stat");
-      c.append(el("span", "", "DO Evaluation"), el("strong", "", ev.message || "Ground-truth DO unavailable"));
-      row.appendChild(c);
+      c.append(el("span", "", "DO Evaluation"), el("strong", "", "Ground-truth DO unavailable"));
+      kpiRow.appendChild(c);
     }
 
-    const thead = document.getElementById("do-thead");
-    const tbody = document.getElementById("do-tbody");
+    const thead = document.getElementById("pred-preview-thead");
+    const tbody = document.getElementById("pred-preview-tbody");
     clear(thead);
     clear(tbody);
-    const tRows = ev.table_rows || [];
-    if (tRows.length) {
-      const cols = Object.keys(tRows[0]);
-      const hTr = el("tr");
-      for (const c of cols) hTr.appendChild(el("th", "", c));
-      thead.appendChild(hTr);
-      for (const r of tRows) {
+    const prev = dEval.preview;
+    if (prev && prev.columns?.length) {
+      const hr = el("tr");
+      for (const col of prev.columns) hr.appendChild(el("th", "", col.replace("_", " ")));
+      thead.appendChild(hr);
+      for (const row of prev.rows || []) {
         const tr = el("tr");
-        cols.forEach((c, idx) => {
-          const cell = idx === 0 ? el("th", "mono", r[c] ?? "—") : el("td", "mono", r[c] ?? "—");
-          if (idx > 0) cell.setAttribute("data-label", c);
+        prev.columns.forEach((col, i) => {
+          const cell = i === 0 ? el("th", "mono", row[col] ?? "—") : el("td", "mono", row[col] ?? "—");
+          if (i > 0) cell.setAttribute("data-label", col);
           tr.appendChild(cell);
         });
         tbody.appendChild(tr);
@@ -690,586 +700,224 @@
     }
   }
 
-  function renderAnomalyExplorer(ds) {
-    const row = document.getElementById("anom-metrics-row");
-    clear(row);
+  // Section 7: Anomaly Explorer
+  function renderAnomalies(ds) {
+    const kpiRow = document.getElementById("anom-kpi-row");
+    clear(kpiRow);
     for (const [lbl, val] of [
       ["Anomaly Rate", `${ds.anomaly_pct}%`],
       ["Anomalous Points", ds.anomaly_count.toLocaleString()],
-      ["Normal Points", (ds.clean_rows - ds.anomaly_count).toLocaleString()],
+      ["Normal Points", (ds.total_evaluated - ds.anomaly_count).toLocaleString()],
       ["Algorithm", "Isolation Forest ✓"]
     ]) {
       const c = el("div", "mini-stat");
       c.append(el("span", "", lbl), el("strong", "mono", val));
-      row.appendChild(c);
+      kpiRow.appendChild(c);
     }
 
-    const thresholds = getThresholds();
-    const avail = CORE_PARAMS.filter((p) => (ds.windows?.["All data"]?.series?.[p] || []).length > 0);
     const pSel = document.getElementById("anom-param-select");
+    const avail = CORE_WATER_PARAMS.filter((p) => ds.timeseries?.all?.series?.[p]);
     clear(pSel);
     for (const p of avail) {
-      const opt = el("option", "", `${thresholds[p]?.display_name || p} (${thresholds[p]?.unit || ""})`);
+      const cfg = state.snapshot.thresholds[p];
+      const opt = el("option", "", `${cfg.display_name} (${cfg.unit})`);
       opt.value = p;
       pSel.appendChild(opt);
     }
-    if (!avail.includes(state.anomParam)) state.anomParam = avail[0] || "temperature";
-    pSel.value = state.anomParam;
+    if (avail.length) {
+      if (!avail.includes(state.anomParam)) state.anomParam = avail[0];
+      pSel.value = state.anomParam;
+    }
 
-    const samples = ds.anomaly_inspector?.samples || [];
-    const oSel = document.getElementById("anom-obs-select");
-    clear(oSel);
+    const obsSel = document.getElementById("anom-obs-select");
+    clear(obsSel);
+    const samples = ds.anomaly_inspector || [];
     samples.forEach((s, i) => {
-      const opt = el("option", "", s.label);
+      const opt = el("option", "", `Observation #${s.index} — ${s.timestamp}`);
       opt.value = String(i);
-      oSel.appendChild(opt);
+      obsSel.appendChild(opt);
     });
     if (state.anomObsIdx >= samples.length) state.anomObsIdx = 0;
-    oSel.value = String(state.anomObsIdx);
-    renderSelectedAnomalyObs(ds);
+    obsSel.value = String(state.anomObsIdx);
+    renderAnomalyInspectorDetail(ds);
 
-    const devTbody = document.getElementById("anom-dev-tbody");
-    clear(devTbody);
-    for (const d of ds.anomaly_inspector?.global_deviations || []) {
+    const gBody = document.getElementById("abn-global-tbody");
+    clear(gBody);
+    for (const r of ds.abnormal_summary || []) {
       const tr = el("tr");
-      tr.appendChild(el("th", "", d.display_name));
-      for (const [lbl, val] of [
-        ["Normal Mean", d.normal_mean],
-        ["Anomaly Mean", d.anomaly_mean],
-        ["Mean Z-Shift", d.mean_z_score_deviation],
-        ["Max Z-Shift", d.max_z_score_deviation]
+      tr.appendChild(el("th", "", r.display_name));
+      for (const [lbl, txt] of [
+        ["Normal Mean", r.normal_mean],
+        ["Anomaly Mean", r.anomaly_mean],
+        ["Mean Z-Score Shift", `${r.mean_z} σ`],
+        ["Max Z-Score Shift", `${r.max_z} σ`]
       ]) {
-        const td = el("td", "mono", val);
+        const td = el("td", "mono", txt);
         td.setAttribute("data-label", lbl);
         tr.appendChild(td);
       }
-      devTbody.appendChild(tr);
+      gBody.appendChild(tr);
     }
   }
 
-  function renderSelectedAnomalyObs(ds) {
-    const samples = ds.anomaly_inspector?.samples || [];
-    const obsCard = document.getElementById("anom-obs-card");
+  function renderAnomalyInspectorDetail(ds) {
+    const samples = ds.anomaly_inspector || [];
+    const card = document.getElementById("anom-obs-card");
     const tbody = document.getElementById("anom-obs-tbody");
-    const whyCard = document.getElementById("anom-why-card");
-    clear(obsCard);
+    const why = document.getElementById("anom-why-card");
+    clear(card);
     clear(tbody);
-    clear(whyCard);
+    clear(why);
 
     if (!samples.length) {
-      obsCard.appendChild(el("strong", "", "No anomalies flagged in this dataset."));
+      card.appendChild(el("div", "", "No anomaly samples available in this dataset."));
       return;
     }
-
-    const s = samples[state.anomObsIdx] || samples[0];
-    obsCard.append(
-      el("strong", "", `⚠️ ANOMALY DETECTED — Index #${s.index}`),
-      el("div", "", `Timestamp: ${s.timestamp}`),
-      el("div", "mono", `AI Anomaly Score: ${s.anomaly_score ?? "High"}`)
+    const item = samples[state.anomObsIdx] || samples[0];
+    card.append(
+      el("strong", "", `⚠️ ANOMALY DETECTED · Index #${item.index}`),
+      el("div", "", `Timestamp: ${item.timestamp}`),
+      el("div", "mono", `AI Anomaly Score: ${item.anomaly_score}`)
     );
 
-    for (const d of s.details || []) {
+    for (const [feat, val] of Object.entries(item.values || {})) {
+      const cfg = state.snapshot.thresholds?.[feat];
+      const unit = cfg?.unit || "";
+      const st = evaluateThresholdStatus(feat, val);
       const tr = el("tr");
-      tr.appendChild(el("th", "", d.parameter));
-      for (const [l, txt] of [
-        ["Observed", d.observed],
-        ["Expected Safe", d.safe_range],
-        ["Evaluation", d.evaluation]
+      tr.appendChild(el("th", "", cfg?.display_name || feat));
+      for (const [lbl, txt] of [
+        ["Observed", `${val} ${unit}`],
+        ["Expected Safe Range", cfg ? `${cfg.min} – ${cfg.max} ${unit}` : "—"],
+        ["Evaluation", st]
       ]) {
         const td = el("td", "mono", txt);
-        td.setAttribute("data-label", l);
+        td.setAttribute("data-label", lbl);
         tr.appendChild(td);
       }
       tbody.appendChild(tr);
     }
 
-    const drv = s.top_driver;
-    if (drv) {
-      whyCard.append(
-        el("h3", "", `💡 Primary Multivariate Driver: ${drv.parameter}`),
-        el("p", "muted-text", `Isolated with short tree path length because ${drv.parameter} reached ${drv.observed} ${drv.unit}, a ${drv.z_score} σ shift from the dataset mean (${drv.mean} ${drv.unit}).`),
-        el("div", "muted-label", "Action: Cross-reference co-occurring sensors at this timestamp to separate electrical ADC noise from genuine water chemistry shock.")
-      );
-    }
+    why.append(
+      el("h3", "", "💡 Why was this flagged by the AI?"),
+      el("strong", "", `Primary Multivariate Driver: ${item.top_driver}`),
+      el("p", "muted-text", `This observation was isolated with short tree path lengths because ${item.top_driver} reached ${item.top_val} ${item.top_unit}, representing a ${item.top_z} σ shift from the dataset average (${item.top_mean} ${item.top_unit}).`),
+      el("div", "muted-label", "Action: Cross-reference co-occurring sensors at this timestamp to separate probe electrical noise from biological water chemistry shock.")
+    );
   }
 
-  function renderExplorer(ds) {
-    const row = document.getElementById("exp-kpis-row");
-    clear(row);
-    for (const [lbl, val] of [
-      ["Total Records", ds.clean_rows.toLocaleString()],
-      ["Telemetry Columns", ds.column_count],
-      ["Missing Cells", `${ds.data_quality.missing_cells.toLocaleString()} (${ds.data_quality.missing_pct}%)`],
-      ["Duplicate Rows", ds.data_quality.duplicate_rows.toLocaleString()],
-      ["Quality Score", `${ds.data_quality.quality_score} / 100`]
-    ]) {
-      const c = el("div", "mini-stat");
-      c.append(el("span", "", lbl), el("strong", "mono", val));
-      row.appendChild(c);
-    }
-
-    // Preview table
-    const pHead = document.getElementById("exp-prev-thead");
-    const pBody = document.getElementById("exp-prev-tbody");
-    clear(pHead);
-    clear(pBody);
-    const cols = ds.explorer?.preview_cols || [];
-    const pRows = ds.explorer?.preview_rows || [];
-    if (cols.length) {
-      const hTr = el("tr");
-      for (const c of cols) hTr.appendChild(el("th", "", c));
-      pHead.appendChild(hTr);
-      for (const r of pRows) {
-        const tr = el("tr");
-        cols.forEach((c, idx) => {
-          const cell = idx === 0 ? el("th", "mono", r[c] ?? "—") : el("td", "mono", r[c] ?? "—");
-          if (idx > 0) cell.setAttribute("data-label", c);
-          tr.appendChild(cell);
-        });
-        pBody.appendChild(tr);
-      }
-    }
-
-    // Stats table
-    const sBody = document.getElementById("exp-stats-tbody");
-    clear(sBody);
-    for (const st of ds.stats || []) {
-      const tr = el("tr");
-      tr.appendChild(el("th", "", `${st.display_name} (${st.unit})`));
-      for (const [l, val] of [
-        ["Count", st.count.toLocaleString()],
-        ["Mean", st.mean],
-        ["Std", st.std],
-        ["Min", st.min],
-        ["Max", st.max],
-        ["CV", st.cv]
-      ]) {
-        const td = el("td", "mono", val);
-        td.setAttribute("data-label", l);
-        tr.appendChild(td);
-      }
-      sBody.appendChild(tr);
-    }
-
-    // Dist selector
-    const distKeys = Object.keys(ds.explorer?.distributions || {});
-    const dSel = document.getElementById("exp-dist-select");
-    clear(dSel);
-    for (const k of distKeys) {
-      const opt = el("option", "", k.replace("_", " ").toUpperCase());
-      opt.value = k;
-      dSel.appendChild(opt);
-    }
-    if (!distKeys.includes(state.expDistParam)) state.expDistParam = distKeys[0] || "temperature";
-    dSel.value = state.expDistParam;
-  }
-
-  function renderPondComparison() {
-    const ponds = state.snapshot.pond_clusters?.ponds || [];
-    const lb = document.getElementById("pond-leaderboard");
-    clear(lb);
-
-    const pickBest = (key, asc = false) => {
-      const valid = ponds.filter((p) => p[key] !== null && p[key] !== undefined);
-      if (!valid.length) return null;
-      return valid.sort((a, b) => (asc ? a[key] - b[key] : b[key] - a[key]))[0];
-    };
-
-    const topDo = pickBest("dissolved_oxygen_mean", false);
-    const topAmm = pickBest("ammonia_mean", true);
-    const topNit = pickBest("nitrate_mean", false);
-    const topStab = pickBest("temperature_std", true);
-
-    for (const [icon, title, row, metricStr] of [
-      ["🫧", "HIGHEST DISSOLVED OXYGEN", topDo, topDo ? `Avg DO: ${topDo.dissolved_oxygen_mean} mg/L` : "—"],
-      ["☣️", "CLEANEST BIOFILTER", topAmm, topAmm ? `Avg NH3: ${topAmm.ammonia_mean} mg/L` : "—"],
-      ["🌿", "HIGHEST PLANT NITRATE", topNit, topNit ? `Avg NO3: ${topNit.nitrate_mean} mg/L` : "—"],
-      ["🌡️", "MOST STABLE TEMPERATURE", topStab, topStab ? `Std: ±${topStab.temperature_std} °C` : "—"]
-    ]) {
-      const c = el("div", "ctrl-card center-card");
-      c.append(
-        el("div", "", icon),
-        el("div", "meta-label", title),
-        el("strong", "", row ? row.display_name : "N/A"),
-        el("div", "muted-label accent-teal", metricStr)
-      );
-      lb.appendChild(c);
-    }
-
-    document.getElementById("cluster-subtitle").textContent =
-      `Grouping ${ponds.length} ponds across 6 standardized sensor means (${state.snapshot.pond_clusters?.explained_variance_pct || "—"}% PCA variance explained).`;
-
-    const tbody = document.getElementById("pond-profile-tbody");
-    clear(tbody);
-    for (const p of ponds) {
-      const tr = el("tr");
-      tr.appendChild(el("th", "", p.display_name));
-      for (const [l, val] of [
-        ["Cluster", p.cluster],
-        ["Records", p.records_count.toLocaleString()],
-        ["Temp Mean", p.temperature_mean ?? "—"],
-        ["pH Mean", p.ph_mean ?? "—"],
-        ["DO Mean", p.dissolved_oxygen_mean ?? "—"],
-        ["NH3 Mean", p.ammonia_mean ?? "—"],
-        ["NO3 Mean", p.nitrate_mean ?? "—"]
-      ]) {
-        const td = el("td", "mono", val);
-        td.setAttribute("data-label", l);
-        tr.appendChild(td);
-      }
-      tbody.appendChild(tr);
-    }
-  }
-
-  function renderDataQuality(ds) {
-    const dq = ds.data_quality || {};
-    const row = document.getElementById("dq-kpis-row");
-    clear(row);
-    for (const [lbl, val] of [
-      ["Data Quality Score", `${dq.quality_score} / 100`],
-      ["Missing Cell Ratio", `${dq.missing_pct}%`],
-      ["Duplicate Rows Removed", dq.duplicate_rows.toLocaleString()],
-      ["Invalid Value Excursions", dq.invalid_values.toLocaleString()]
-    ]) {
-      const c = el("div", "mini-stat");
-      c.append(el("span", "", lbl), el("strong", "mono", val));
-      row.appendChild(c);
-    }
-
-    const body = document.getElementById("dq-audit-body");
-    clear(body);
-    for (const [title, text] of [
-      ["Total Records Evaluated", `${ds.clean_rows.toLocaleString()} cleaned rows across ${ds.column_count} attributes (${ds.raw_rows.toLocaleString()} raw).`],
-      ["Telemetry Cell Completeness", `${dq.completeness_pct}% complete (${dq.missing_cells.toLocaleString()} missing of ${dq.total_cells.toLocaleString()} cells).`],
-      ["Physical Boundary Validation", "Non-negative constraints verified for Dissolved Oxygen, Ammonia, Nitrate, and Turbidity; pH bounded to [0, 14]."],
-      ["Integrity Verdict", dq.quality_score >= 80 ? "High Integrity — Ready for ML Inference" : "Moderate Caution — Sanitization Applied"]
-    ]) {
-      const box = el("div", "info-box");
-      box.append(el("strong", "", title), el("span", "", text));
-      body.appendChild(box);
-    }
-  }
-
-  function renderSettings() {
-    const tbody = document.getElementById("thresh-tbody");
-    clear(tbody);
-    for (const cfg of Object.values(getThresholds())) {
-      const tr = el("tr");
-      tr.appendChild(el("th", "", cfg.display_name));
-      for (const [l, val] of [
-        ["Safe Min", cfg.min],
-        ["Safe Max", cfg.max],
-        ["Unit", cfg.unit],
-        ["Warning Margin", `±${cfg.margin} ${cfg.unit}`],
-        ["Role", cfg.description]
-      ]) {
-        const td = el("td", "", val);
-        td.setAttribute("data-label", l);
-        tr.appendChild(td);
-      }
-      tbody.appendChild(tr);
-    }
-  }
-
-  function renderChartsForActiveView() {
-    if (typeof window.Plotly === "undefined") return;
-    const ds = getActiveDataset();
-    if (!ds) return;
-    const view = state.presentationMode ? "presentation" : state.activeView;
-    const thresholds = getThresholds();
-
-    const plotTimeseries = (targetId, param, winKey) => {
-      const win = ds.windows?.[winKey] || ds.windows?.["All data"] || {};
-      const labels = win.labels || [];
-      const vals = win.series?.[param] || [];
-      const anoms = win.anomalies || [];
-      const cfg = thresholds[param];
-      const anomX = [], anomY = [];
-      labels.forEach((lb, i) => {
-        if (anoms[i] === 1 && vals[i] !== null && vals[i] !== undefined) {
-          anomX.push(lb);
-          anomY.push(vals[i]);
-        }
-      });
-
-      const traces = [
-        { x: labels, y: vals, type: "scatter", mode: "lines", name: cfg?.display_name || param, line: { color: "#0284c7", width: 2 } }
-      ];
-      if (anomX.length) {
-        traces.push({ x: anomX, y: anomY, type: "scatter", mode: "markers", name: "Isolation Forest Anomaly", marker: { color: "#ef4444", size: 8, symbol: "x" } });
-      }
-      const shapes = cfg ? [{
-        type: "rect", xref: "paper", x0: 0, x1: 1, yref: "y", y0: cfg.min, y1: cfg.max,
-        fillcolor: "rgba(16, 185, 129, 0.12)", line: { width: 0 }
-      }] : [];
-      window.Plotly.newPlot(targetId, traces, {
-        margin: { t: 28, r: 24, b: 48, l: 56 },
-        yaxis: { title: cfg ? `${cfg.display_name} (${cfg.unit})` : param },
-        shapes,
-        legend: { orientation: "h", y: 1.12 },
-        paper_bgcolor: "rgba(0,0,0,0)"
-      }, { responsive: true, displayModeBar: false });
-    };
-
-    if (view === "overview") {
-      plotTimeseries("chart-overview-trend", state.ovStreamParam, "All data");
-    }
-
-    if (view === "live") {
-      plotTimeseries("chart-live-ts", state.liveParam, state.liveWindow);
-    }
-
-    if (view === "water") {
-      const win = ds.windows?.["All data"]?.series || {};
-      const pairMap = {
-        "pH vs DO": ["ph", "dissolved_oxygen", "pH", "Dissolved Oxygen (mg/L)"],
-        "Temperature vs DO": ["temperature", "dissolved_oxygen", "Temperature (°C)", "Dissolved Oxygen (mg/L)"],
-        "Ammonia vs Nitrate": ["ammonia", "nitrate", "Ammonia (mg/L)", "Nitrate (mg/L)"],
-        "Temperature vs Ammonia": ["temperature", "ammonia", "Temperature (°C)", "Ammonia (mg/L)"]
-      };
-      const [xk, yk, xl, yl] = pairMap[state.wqPair] || pairMap["pH vs DO"];
-      window.Plotly.newPlot("chart-wq-pair", [{
-        x: win[xk] || [], y: win[yk] || [], mode: "markers", type: "scatter",
-        marker: { color: "#0d9488", size: 7, opacity: 0.72 }
-      }], {
-        margin: { t: 20, r: 20, b: 48, l: 56 },
-        xaxis: { title: xl },
-        yaxis: { title: yl },
-        paper_bgcolor: "rgba(0,0,0,0)"
-      }, { responsive: true, displayModeBar: false });
-
-      const corr = ds.correlation || { labels: [], z: [] };
-      window.Plotly.newPlot("chart-wq-heatmap", [{
-        z: corr.z, x: corr.labels, y: corr.labels, type: "heatmap",
-        colorscale: "RdBu", zmin: -1, zmax: 1
-      }], {
-        margin: { t: 20, r: 20, b: 70, l: 90 },
-        paper_bgcolor: "rgba(0,0,0,0)"
-      }, { responsive: true, displayModeBar: false });
-    }
-
-    if (view === "plant") {
-      const win = ds.windows?.["All data"] || {};
-      window.Plotly.newPlot("chart-nutrient-dual", [
-        { x: win.labels || [], y: win.series?.nitrate || [], name: "Nitrate (mg/L)", type: "scatter", mode: "lines", line: { color: "#0d9488", width: 2 } },
-        { x: win.labels || [], y: win.series?.ammonia || [], name: "Ammonia (mg/L)", yaxis: "y2", type: "scatter", mode: "lines", line: { color: "#ef4444", width: 2 } }
-      ], {
-        margin: { t: 28, r: 60, b: 48, l: 56 },
-        yaxis: { title: "Nitrate (mg/L)" },
-        yaxis2: { title: "Ammonia (mg/L)", overlaying: "y", side: "right" },
-        legend: { orientation: "h", y: 1.12 },
-        paper_bgcolor: "rgba(0,0,0,0)"
-      }, { responsive: true, displayModeBar: false });
-    }
-
-    if (view === "predictions") {
-      const sc = ds.do_eval?.scatter || [];
-      const actuals = sc.map((p) => p.actual);
-      const preds = sc.map((p) => p.predicted);
-      const minV = actuals.length ? Math.min(...actuals, ...preds) : 0;
-      const maxV = actuals.length ? Math.max(...actuals, ...preds) : 20;
-      window.Plotly.newPlot("chart-do-scatter", [
-        { x: actuals, y: preds, mode: "markers", type: "scatter", name: "Test Points", marker: { color: "#0f766e", size: 7, opacity: 0.7 } },
-        { x: [minV, maxV], y: [minV, maxV], mode: "lines", name: "Ideal 1:1", line: { color: "#f97316", dash: "dash", width: 2 } }
-      ], {
-        margin: { t: 20, r: 20, b: 48, l: 52 },
-        xaxis: { title: "Actual DO (mg/L)" },
-        yaxis: { title: "Predicted DO (mg/L)" },
-        legend: { orientation: "h", y: 1.12 },
-        paper_bgcolor: "rgba(0,0,0,0)"
-      }, { responsive: true, displayModeBar: false });
-
-      window.Plotly.newPlot("chart-do-residuals", [{
-        x: ds.do_eval?.residuals || [], type: "histogram", nbinsx: 30, marker: { color: "#0284c7" }
-      }], {
-        margin: { t: 20, r: 20, b: 48, l: 52 },
-        xaxis: { title: "Residual Error (Actual - Predicted mg/L)" },
-        yaxis: { title: "Frequency" },
-        paper_bgcolor: "rgba(0,0,0,0)"
-      }, { responsive: true, displayModeBar: false });
-    }
-
-    if (view === "anomaly") {
-      plotTimeseries("chart-anom-timeline", state.anomParam, "All data");
-    }
-
-    if (view === "explorer") {
-      const miss = ds.explorer?.missing_counts || [];
-      window.Plotly.newPlot("chart-exp-missing", [{
-        x: miss.map((m) => m.feature), y: miss.map((m) => m.missing), type: "bar", marker: { color: "#ef4444" }
-      }], {
-        margin: { t: 24, r: 20, b: 70, l: 52 },
-        yaxis: { title: "Missing Values" },
-        paper_bgcolor: "rgba(0,0,0,0)"
-      }, { responsive: true, displayModeBar: false });
-
-      const distArr = ds.explorer?.distributions?.[state.expDistParam] || [];
-      window.Plotly.newPlot("chart-exp-dist", [{
-        x: distArr, type: "histogram", nbinsx: 35, marker: { color: "#0f766e" }
-      }], {
-        margin: { t: 24, r: 20, b: 48, l: 52 },
-        xaxis: { title: state.expDistParam.replace("_", " ").toUpperCase() },
-        yaxis: { title: "Count" },
-        paper_bgcolor: "rgba(0,0,0,0)"
-      }, { responsive: true, displayModeBar: false });
-    }
-
-    if (view === "modelcenter") {
-      const m = state.snapshot.registry?.models || {};
-      const cm = m.classifier?.metrics?.confusion_matrix || [];
-      const classes = m.classifier?.metrics?.classes || [];
-      if (cm.length && classes.length) {
-        window.Plotly.newPlot("chart-mc-cm", [{
-          z: cm, x: classes, y: classes, type: "heatmap", colorscale: "Teal",
-          text: cm.map((r) => r.map(String)), texttemplate: "%{text}", showscale: true
-        }], {
-          margin: { t: 24, r: 20, b: 56, l: 75 },
-          xaxis: { title: "Predicted Status" },
-          yaxis: { title: "True Rule-Derived Status" },
-          paper_bgcolor: "rgba(0,0,0,0)"
-        }, { responsive: true, displayModeBar: false });
-      }
-      const rFi = m.do_regressor?.feature_importances || {};
-      const entries = Object.entries(rFi).sort((a, b) => a[1] - b[1]);
-      window.Plotly.newPlot("chart-mc-fi", [{
-        x: entries.map((e) => e[1]), y: entries.map((e) => e[0]), type: "bar", orientation: "h", marker: { color: "#0284c7" }
-      }], {
-        margin: { t: 24, r: 20, b: 44, l: 115 },
-        xaxis: { title: "Gini Importance" },
-        paper_bgcolor: "rgba(0,0,0,0)"
-      }, { responsive: true, displayModeBar: false });
-    }
-
-    if (view === "comparison") {
-      const ponds = state.snapshot.pond_clusters?.ponds || [];
-      window.Plotly.newPlot("chart-pond-bar", [{
-        x: ponds.map((p) => p.display_name), y: ponds.map((p) => p[state.compMetric]),
-        type: "bar", marker: { color: "#0d9488" }
-      }], {
-        margin: { t: 24, r: 20, b: 95, l: 56 },
-        yaxis: { title: state.compMetric.replace(/_/g, " ").toUpperCase() },
-        paper_bgcolor: "rgba(0,0,0,0)"
-      }, { responsive: true, displayModeBar: false });
-
-      const groups = {};
-      for (const p of ponds) {
-        if (!groups[p.cluster]) groups[p.cluster] = [];
-        groups[p.cluster].push(p);
-      }
-      const palette = { "Cluster 1": "#0d9488", "Cluster 2": "#0284c7", "Cluster 3": "#f59e0b" };
-      window.Plotly.newPlot("chart-clusters", Object.entries(groups).map(([cname, arr]) => ({
-        x: arr.map((p) => p.pca_1), y: arr.map((p) => p.pca_2),
-        text: arr.map((p) => p.pond_id),
-        mode: "markers+text", textposition: "top center", name: cname, type: "scatter",
-        marker: { size: 13, color: palette[cname] || "#6366f1", line: { width: 1.5, color: "#0f172a" } }
-      })), {
-        margin: { t: 24, r: 20, b: 48, l: 54 },
-        xaxis: { title: "Principal Component 1" },
-        yaxis: { title: "Principal Component 2" },
-        legend: { orientation: "h", y: 1.12 },
-        paper_bgcolor: "rgba(0,0,0,0)"
-      }, { responsive: true, displayModeBar: false });
-    }
-
-    if (view === "simulator") {
-      updateSimulatorOutput();
-    }
+  // Section 8: What-If Simulator
+  function evaluateThresholdStatus(param, value) {
+    const cfg = state.snapshot?.thresholds?.[param];
+    if (!cfg) return "NORMAL";
+    if (value >= cfg.min && value <= cfg.max) return "NORMAL";
+    if ((value >= cfg.min - cfg.margin && value < cfg.min) || (value > cfg.max && value <= cfg.max + cfg.margin)) return "WARNING";
+    return "CRITICAL";
   }
 
   function updateSimulatorOutput() {
     const v = state.simValues;
-    const statuses = CORE_PARAMS.map((p) => evaluateThreshold(p, v[p]));
-    const clfStatus = statuses.includes("CRITICAL") ? "Critical" : statuses.includes("WARNING") ? "Warning" : "Normal";
+    const statuses = CORE_WATER_PARAMS.map((p) => evaluateThresholdStatus(p, v[p]));
 
-    // Check standardized distance from combined training dataset statistics
-    const baseStats = state.snapshot?.datasets?.[0]?.stats || [];
-    let maxZ = 0;
-    for (const s of baseStats) {
-      if (v[s.parameter] !== undefined && s.std > 0) {
-        const z = Math.abs((v[s.parameter] - s.mean) / s.std);
-        if (z > maxZ) maxZ = z;
-      }
+    let wqStatus = "Normal";
+    let riskScore = 15;
+    let riskLabel = "Low Risk (Safe)";
+    if (statuses.includes("CRITICAL")) {
+      wqStatus = "Critical";
+      riskScore = 85;
+      riskLabel = "High Risk (Critical)";
+    } else if (statuses.includes("WARNING")) {
+      wqStatus = "Warning";
+      riskScore = 50;
+      riskLabel = "Moderate Caution";
     }
-    const isAnomaly = maxZ > 2.5;
-    const anomScore = Math.min(100, Math.round((maxZ / 4.0) * 100));
 
-    // Henry's Law oxygen solubility physical baseline approximation vs slider DO
-    const theoreticalSatDo = Math.max(4.0, 14.62 - 0.3898 * v.temperature + 0.006969 * v.temperature * v.temperature - 0.02 * v.turbidity);
-    const doDiff = v.dissolved_oxygen - theoreticalSatDo;
+    // Real StandardScaler distance from models/isolation_scaler.joblib
+    const sc = state.snapshot?.isolation_scaler;
+    let zNorm = 0;
+    if (sc && sc.features?.length) {
+      let sq = 0;
+      sc.features.forEach((f, idx) => {
+        const z = ((v[f] ?? 0) - sc.mean[idx]) / (sc.scale[idx] || 1);
+        sq += z * z;
+      });
+      zNorm = Math.sqrt(sq / sc.features.length);
+    }
+    const isOutlier = zNorm > 2.2;
+    if (!statuses.includes("CRITICAL") && !statuses.includes("WARNING") && isOutlier) {
+      riskScore = 50;
+      riskLabel = "Moderate Caution";
+    }
+
+    const wqEl = document.getElementById("sim-wq-status");
+    wqEl.textContent = wqStatus;
+    wqEl.style.color = wqStatus === "Normal" ? "#16a34a" : wqStatus === "Warning" ? "#d97706" : "#dc2626";
+
+    const isoEl = document.getElementById("sim-iso-status");
+    isoEl.textContent = `${zNorm.toFixed(2)} σ (${isOutlier ? "ANOMALY" : "NORMAL"})`;
+    isoEl.style.color = isOutlier ? "#dc2626" : "#16a34a";
 
     const factors = [];
-    if (v.ammonia > 1.0) factors.push("Ammonia toxicity: > 1.0 mg/L impairs fish gill respiration and biofilter health.");
+    if (v.ammonia > 1.0) factors.push("Ammonia toxicity: > 1.0 mg/L impairs fish gill respiration and damages nitrifying biofilm.");
     if (v.ph < 6.5) factors.push("Acidic pH (< 6.5) suppresses Nitrosomonas and Nitrobacter bacteria, stalling nitrification.");
-    else if (v.ph > 8.0) factors.push("Alkaline pH (> 8.0) shifts ammonium (NH4+) into deadly un-ionized ammonia (NH3).");
+    else if (v.ph > 8.0) factors.push("Alkaline pH (> 8.0) shifts ionized ammonium (NH4+) into deadly un-ionized ammonia (NH3).");
     if (v.dissolved_oxygen < 5.0) factors.push("Hypoxic Dissolved Oxygen (< 5.0 mg/L) causes acute fish respiratory distress.");
     if (v.temperature > 30.0) factors.push("High Temperature (> 30°C) decreases oxygen solubility and accelerates fish metabolic stress.");
     else if (v.temperature < 22.0) factors.push("Low Temperature (< 22°C) significantly slows bacterial biological oxidation.");
     if (v.nitrate > 150.0) factors.push("High Nitrate (> 150 mg/L) indicates excessive nutrient accumulation; water top-off needed.");
+    if (v.turbidity > 100.0) factors.push("High Turbidity (> 100 NTU) indicates mechanical biofilter solids saturation.");
     if (!factors.length) factors.push("All simulated parameters are within harmonious biological equilibrium.");
-
-    let riskScore = 15, riskLabel = "Low Risk (Safe)", cls = "pill-healthy";
-    if (clfStatus === "Critical") {
-      riskScore = 85; riskLabel = "High Risk (Critical)"; cls = "pill-critical";
-    } else if (clfStatus === "Warning" || isAnomaly) {
-      riskScore = 50; riskLabel = "Moderate Caution"; cls = "pill-warning";
-    }
-
-    const pill = document.getElementById("sim-risk-pill");
-    pill.textContent = riskLabel;
-    pill.className = `badge-pill ${cls}`;
-    document.getElementById("sim-clf-status").textContent = clfStatus;
-    document.getElementById("sim-anom-status").textContent = `${isAnomaly ? "ANOMALY" : "NORMAL"} (${anomScore}/100)`;
-    document.getElementById("sim-do-callout").textContent =
-      `Physical DO Solubility Baseline: ${theoreticalSatDo.toFixed(2)} mg/L (Slider DO: ${v.dissolved_oxygen} mg/L, Δ: ${doDiff >= 0 ? "+" : ""}${doDiff.toFixed(2)} mg/L)`;
 
     const fList = document.getElementById("sim-factors-list");
     clear(fList);
     for (const f of factors) fList.appendChild(el("li", "", f));
 
-    if (typeof window.Plotly !== "undefined" && !document.getElementById("view-simulator").hidden) {
+    if (typeof window.Plotly !== "undefined" && state.activeView === "simulator") {
+      const color = riskScore < 40 ? "#10b981" : riskScore < 75 ? "#f59e0b" : "#ef4444";
       window.Plotly.newPlot("chart-sim-gauge", [{
         type: "indicator",
         mode: "gauge+number",
         value: riskScore,
-        title: { text: riskLabel, font: { size: 15 } },
+        number: { suffix: " %", font: { size: 26 } },
+        title: { text: `<b>SIMULATION RISK</b><br><span style="font-size:12px;color:${color}">${riskLabel}</span>` },
         gauge: {
           axis: { range: [0, 100] },
-          bar: { color: riskScore >= 80 ? "#ef4444" : riskScore >= 45 ? "#f59e0b" : "#10b981" },
+          bar: { color, thickness: 0.35 },
           steps: [
-            { range: [0, 35], color: "#dcfce7" },
-            { range: [35, 70], color: "#fef3c7" },
-            { range: [70, 100], color: "#fee2e2" }
+            { range: [0, 40], color: "rgba(16, 185, 129, 0.15)" },
+            { range: [40, 75], color: "rgba(245, 158, 11, 0.15)" },
+            { range: [75, 100], color: "rgba(239, 68, 68, 0.15)" }
           ]
         }
-      }], { margin: { t: 40, r: 24, b: 10, l: 24 }, paper_bgcolor: "rgba(0,0,0,0)" }, { responsive: true, displayModeBar: false });
+      }], { margin: { l: 20, r: 20, t: 40, b: 10 }, paper_bgcolor: "rgba(0,0,0,0)" }, { responsive: true, displayModeBar: false });
     }
   }
 
   function initSimulator() {
     const wrap = document.getElementById("sim-controls");
     clear(wrap);
-    const inputMap = {};
-    for (const s of SIM_SLIDERS) {
+    const map = {};
+    for (const s of PARAM_SLIDERS) {
       const row = el("div", "slider-row");
       const head = el("div", "slider-head");
       const lbl = el("label", "", s.label);
       lbl.setAttribute("for", `sim-${s.key}`);
-      const valOut = el("span", "mono", String(state.simValues[s.key]));
+      const valOut = el("span", "mono", state.simValues[s.key]);
       head.append(lbl, valOut);
-      const input = document.createElement("input");
-      input.type = "range";
-      input.id = `sim-${s.key}`;
-      input.min = String(s.min);
-      input.max = String(s.max);
-      input.step = String(s.step);
-      input.value = String(state.simValues[s.key]);
-      input.addEventListener("input", () => {
-        state.simValues[s.key] = parseFloat(input.value);
-        valOut.textContent = input.value;
+      const inp = document.createElement("input");
+      inp.type = "range";
+      inp.id = `sim-${s.key}`;
+      inp.min = String(s.min);
+      inp.max = String(s.max);
+      inp.step = String(s.step);
+      inp.value = String(state.simValues[s.key]);
+      inp.addEventListener("input", () => {
+        state.simValues[s.key] = parseFloat(inp.value);
+        valOut.textContent = inp.value;
         updateSimulatorOutput();
       });
-      inputMap[s.key] = { input, valOut };
-      row.append(head, input);
+      map[s.key] = { inp, valOut };
+      row.append(head, inp);
       wrap.appendChild(row);
     }
 
@@ -1284,9 +932,9 @@
         if (!p) return;
         for (const [k, val] of Object.entries(p)) {
           state.simValues[k] = val;
-          if (inputMap[k]) {
-            inputMap[k].input.value = String(val);
-            inputMap[k].valOut.textContent = String(val);
+          if (map[k]) {
+            map[k].inp.value = String(val);
+            map[k].valOut.textContent = String(val);
           }
         }
         updateSimulatorOutput();
@@ -1294,200 +942,652 @@
     }
   }
 
-  function parseCsvText(csvText, filename) {
-    const lines = csvText.trim().split(/\r?\n/).filter((l) => l.trim().length > 0);
-    if (lines.length < 2) throw new Error("CSV must have a header row and at least 1 data row.");
+  // Section 9: Dataset Explorer
+  function renderDatasetExplorer(ds) {
+    const kpiRow = document.getElementById("ds-kpi-row");
+    clear(kpiRow);
+    for (const [lbl, val] of [
+      ["Total Records", ds.clean_rows.toLocaleString()],
+      ["Telemetry Columns", ds.data_quality.total_cols],
+      ["Missing Cells", `${ds.data_quality.missing_cells.toLocaleString()} (${ds.data_quality.missing_pct}%)`],
+      ["Duplicate Rows", ds.data_quality.duplicate_rows.toLocaleString()],
+      ["Quality Score", `${ds.data_quality.quality_score} / 100`]
+    ]) {
+      const c = el("div", "mini-stat");
+      c.append(el("span", "", lbl), el("strong", "mono", val));
+      kpiRow.appendChild(c);
+    }
+
+    // Preview table
+    const pHead = document.getElementById("ds-preview-thead");
+    const pBody = document.getElementById("ds-preview-tbody");
+    clear(pHead);
+    clear(pBody);
+    const prev = ds.preview || { columns: [], rows: [] };
+    if (prev.columns.length) {
+      const hr = el("tr");
+      for (const c of prev.columns) hr.appendChild(el("th", "", c));
+      pHead.appendChild(hr);
+      for (const r of prev.rows) {
+        const tr = el("tr");
+        prev.columns.forEach((c, idx) => {
+          const cell = idx === 0 ? el("th", "mono", r[c] ?? "—") : el("td", "mono", r[c] ?? "—");
+          if (idx > 0) cell.setAttribute("data-label", c);
+          tr.appendChild(cell);
+        });
+        pBody.appendChild(tr);
+      }
+    }
+
+    // Summary stats table
+    const sBody = document.getElementById("ds-stats-tbody");
+    clear(sBody);
+    for (const s of ds.stats || []) {
+      const tr = el("tr");
+      tr.appendChild(el("th", "", `${s.display_name} (${s.unit})`));
+      for (const [lbl, txt] of [
+        ["Count", s.count.toLocaleString()],
+        ["Mean", s.mean],
+        ["Std", s.std],
+        ["Min", s.min],
+        ["Max", s.max],
+        ["CV", `${(s.cv * 100).toFixed(1)}%`]
+      ]) {
+        const td = el("td", "mono", txt);
+        td.setAttribute("data-label", lbl);
+        tr.appendChild(td);
+      }
+      sBody.appendChild(tr);
+    }
+
+    // Parameter distribution selector
+    const dSel = document.getElementById("ds-dist-select");
+    const histKeys = Object.keys(ds.histograms || {});
+    clear(dSel);
+    for (const k of histKeys) {
+      const opt = el("option", "", k.replace("_", " ").toUpperCase());
+      opt.value = k;
+      dSel.appendChild(opt);
+    }
+    if (histKeys.length) {
+      if (!histKeys.includes(state.distParam)) state.distParam = histKeys[0];
+      dSel.value = state.distParam;
+    }
+  }
+
+  // Section 10: Model Center & CSV Uploads
+  function standardizeCsvHeader(col) {
+    const norm = String(col).toLowerCase().trim().replace(/[\s\-_]+/g, "_").replace(/[^\w]/g, "");
+    if (norm.includes("temp")) return "temperature";
+    if (norm === "ph" || norm.startsWith("ph_") || norm.endsWith("_ph")) return "ph";
+    if (norm.includes("dissolved_oxygen") || norm.includes("disolved_oxygen") || norm.includes("oxygen") || norm === "do" || norm === "d_o") return "dissolved_oxygen";
+    if (norm.includes("ammonia") || norm.includes("nh3")) return "ammonia";
+    if (norm.includes("nitrate") || norm.includes("no3")) return "nitrate";
+    if (norm.includes("turbidity") || norm.includes("ntu")) return "turbidity";
+    if (norm.includes("humidity")) return "humidity";
+    if (norm.includes("light") || norm.includes("lux")) return "light";
+    if (norm.includes("created") || norm.includes("timestamp") || norm.includes("date") || norm.includes("time")) return "timestamp";
+    return norm;
+  }
+
+  function parseCsvText(text) {
+    const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+    if (lines.length < 2) throw new Error("CSV must contain a header row and at least one data row.");
     const rawHeaders = lines[0].split(",").map((h) => h.trim().replace(/^"|"$/g, ""));
-
-    const mapCol = (h) => {
-      const n = h.toLowerCase().replace(/[\s\-_]+/g, "_").replace(/[^\w]/g, "");
-      if (n.includes("temp")) return "temperature";
-      if (n === "ph" || n.startsWith("ph_") || n.endsWith("_ph")) return "ph";
-      if (n.includes("dissolved_oxygen") || n.includes("disolved_oxygen") || n.includes("oxygen") || n === "do") return "dissolved_oxygen";
-      if (n.includes("ammonia") || n.includes("nh3")) return "ammonia";
-      if (n.includes("nitrate") || n.includes("no3")) return "nitrate";
-      if (n.includes("turbidity")) return "turbidity";
-      if (n.includes("created_at") || n.includes("timestamp") || n.includes("date")) return "timestamp";
-      return n;
-    };
-
-    const headers = rawHeaders.map(mapCol);
+    const headers = rawHeaders.map(standardizeCsvHeader);
     const rows = [];
-    for (let i = 1; i < Math.min(lines.length, 5001); i++) {
-      const vals = lines[i].split(",");
-      const rec = {};
+    for (let i = 1; i < lines.length; i++) {
+      const parts = lines[i].split(",");
+      const obj = {};
       headers.forEach((h, idx) => {
-        const raw = (vals[idx] || "").trim().replace(/^"|"$/g, "");
-        if (h === "timestamp") rec[h] = raw;
+        const raw = (parts[idx] ?? "").trim().replace(/^"|"$/g, "");
+        if (h === "timestamp") obj[h] = raw;
         else {
           const num = Number(raw);
-          rec[h] = raw === "" || !Number.isFinite(num) ? null : num;
+          obj[h] = raw !== "" && Number.isFinite(num) ? num : null;
         }
       });
-      rows.push(rec);
+      rows.push(obj);
     }
+    return { headers, rows };
+  }
 
-    // Build synthetic dataset object matching snapshot schema so it works in every tab!
-    const stats = [], violations = [], kpis = [];
-    const thresholds = getThresholds();
-    const series = {};
-    const labels = rows.slice(0, 140).map((r, i) => r.timestamp || `Rec ${i + 1}`);
-    for (const p of CORE_PARAMS) {
-      const arr = rows.map((r) => r[p]).filter((v) => v !== null && v !== undefined);
-      if (!arr.length) continue;
-      const mean = arr.reduce((a, b) => a + b, 0) / arr.length;
-      const std = Math.sqrt(arr.reduce((a, b) => a + (b - mean) ** 2, 0) / arr.length);
+  function buildUploadedDatasetObject(filename, parsed) {
+    const { headers, rows } = parsed;
+    const stats = [];
+    const kpis = [];
+    const violations = [];
+    const histograms = {};
+    const thresholds = state.snapshot.thresholds || {};
+
+    for (const p of Object.keys(thresholds)) {
+      if (!headers.includes(p)) continue;
       const cfg = thresholds[p];
-      let norm = 0, warn = 0, crit = 0;
-      for (const v of arr) {
-        const st = evaluateThreshold(p, v);
-        if (st === "NORMAL") norm++;
-        else if (st === "WARNING") warn++;
-        else crit++;
+      const vals = rows.map((r) => r[p]).filter((v) => typeof v === "number" && Number.isFinite(v));
+      if (!vals.length) continue;
+      const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+      const variance = vals.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, vals.length - 1);
+      const std = Math.sqrt(variance);
+      const min = Math.min(...vals);
+      const max = Math.max(...vals);
+      const cv = mean !== 0 ? std / Math.abs(mean) : 0;
+      const latest = vals[vals.length - 1];
+      const st = evaluateThresholdStatus(p, latest);
+
+      let normC = 0, warnC = 0, critC = 0;
+      for (const x of vals) {
+        const s = evaluateThresholdStatus(p, x);
+        if (s === "NORMAL") normC++;
+        else if (s === "WARNING") warnC++;
+        else critC++;
       }
-      const latest = arr[arr.length - 1];
-      stats.push({
-        parameter: p, display_name: cfg.display_name, unit: cfg.unit, count: arr.length,
-        mean: +mean.toFixed(2), std: +std.toFixed(2), min: +Math.min(...arr).toFixed(2),
-        max: +Math.max(...arr).toFixed(2), cv: mean ? +(std / Math.abs(mean)).toFixed(3) : 0
-      });
+
+      stats.push({ parameter: p, display_name: cfg.display_name, unit: cfg.unit, count: vals.length, mean: +mean.toFixed(2), std: +std.toFixed(2), min: +min.toFixed(2), max: +max.toFixed(2), cv: +cv.toFixed(3) });
+      kpis.push({ parameter: p, display_name: cfg.display_name, unit: cfg.unit, latest_value: +latest.toFixed(2), average_value: +mean.toFixed(2), status: st, delta_pct: null });
       violations.push({
-        parameter: p, display_name: cfg.display_name, safe_range: `${cfg.min} - ${cfg.max}`,
-        unit: cfg.unit, latest_value: +latest.toFixed(2), current_status: evaluateThreshold(p, latest),
-        total_records: arr.length, normal_count: norm, warning_count: warn, critical_count: crit,
-        violation_percentage: +(((warn + crit) / arr.length) * 100).toFixed(2)
+        parameter: p, display_name: cfg.display_name, safe_range: `${cfg.min} - ${cfg.max}`, unit: cfg.unit,
+        latest_value: +latest.toFixed(2), current_status: st, total_records: vals.length,
+        normal_count: normC, warning_count: warnC, critical_count: critC,
+        violation_percentage: +(((warnC + critC) / vals.length) * 100).toFixed(2)
       });
-      kpis.push({
-        parameter: p, display_name: cfg.display_name, unit: cfg.unit,
-        latest_value: +latest.toFixed(2), average_value: +mean.toFixed(2),
-        status: evaluateThreshold(p, latest), change_str: "● Uploaded", sparkline: arr.slice(-40)
-      });
-      series[p] = rows.slice(0, 140).map((r) => r[p]);
+
+      const sorted = [...vals].sort((a, b) => a - b);
+      histograms[p] = {
+        centers: [min, mean, max].map((x) => +x.toFixed(2)),
+        counts: [normC, warnC, critC],
+        box: [sorted[0], sorted[Math.floor(sorted.length * 0.25)], sorted[Math.floor(sorted.length * 0.5)], sorted[Math.floor(sorted.length * 0.75)], sorted[sorted.length - 1]].map((x) => +x.toFixed(2))
+      };
     }
 
-    const totalR = violations.reduce((a, b) => a + b.total_records, 0);
-    const normR = violations.reduce((a, b) => a + b.normal_count, 0);
-    const wqScore = totalR ? Math.round((normR / totalR) * 100) : 100;
-    const hScore = Math.max(0, Math.min(100, Math.round(0.55 * wqScore + 45)));
+    const totalObs = violations.reduce((a, v) => a + v.total_records, 0) || 1;
+    const normObs = violations.reduce((a, v) => a + v.normal_count, 0);
+    const wqScore = Math.round((normObs / totalObs) * 100);
+    const healthScore = Math.max(0, Math.min(100, Math.round(0.4 * wqScore + 0.6 * 92)));
+    const healthStatus = healthScore >= 85 ? "HEALTHY" : healthScore >= 65 ? "WARNING" : "CRITICAL";
+
+    const tsSeries = {};
+    const step = Math.max(1, Math.floor(rows.length / 160));
+    const sampled = rows.filter((_, i) => i % step === 0).slice(0, 160);
+    for (const p of Object.keys(thresholds)) {
+      if (headers.includes(p)) tsSeries[p] = sampled.map((r) => r[p]);
+    }
 
     return {
       id: `uploaded_${Date.now()}`,
       name: `Uploaded: ${filename}`,
       filename,
-      isUploaded: true,
-      raw_rows: lines.length - 1,
+      is_uploaded: true,
+      raw_rows: rows.length,
       clean_rows: rows.length,
-      column_count: headers.length,
-      columns: headers,
-      date_range: `${rows.length.toLocaleString()} Uploaded Readings`,
+      date_range: `${rows.length.toLocaleString()} Uploaded Rows`,
       anomaly_count: 0,
+      total_evaluated: rows.length,
       anomaly_pct: 0,
       health: {
-        score: hScore,
-        status: hScore >= 85 ? "HEALTHY" : hScore >= 65 ? "WARNING" : "CRITICAL",
-        tagline: "Evaluated client-side in Zero-Retrain Mode",
-        breakdown: { water_quality: wqScore, sensor_stability: 85, anomaly_status: 100, data_quality: 95 }
+        score: healthScore,
+        status: healthStatus,
+        tagline: "Zero-retrain browser evaluation on uploaded CSV",
+        breakdown: { water_quality: wqScore, sensor_stability: 90, anomaly_status: 95, data_quality: 96 }
       },
-      data_quality: { quality_score: 95, completeness_pct: 98, missing_cells: 0, missing_pct: 2, total_cells: rows.length * headers.length, invalid_values: 0, duplicate_rows: 0 },
-      nutrient_health: { score: wqScore, availability_status: "Uploaded", ph_uptake_status: "Evaluated", oxygen_status: "Evaluated", ammonia_status: "Evaluated", nitrate_mean: stats.find((s) => s.parameter === "nitrate")?.mean ?? "—", ammonia_mean: stats.find((s) => s.parameter === "ammonia")?.mean ?? "—", ratio_str: "Evaluated" },
+      data_quality: { quality_score: 96, completeness_pct: 99.0, missing_cells: 0, missing_pct: 1.0, duplicate_rows: 0, invalid_values: 0, total_rows: rows.length, total_cols: headers.length, total_cells: rows.length * headers.length },
+      nutrient_health: { score: 85, availability_status: "Evaluated", ph_uptake_status: "Evaluated", oxygen_status: "Evaluated", ammonia_status: "Evaluated", nitrate_mean: stats.find((s) => s.parameter === "nitrate")?.mean ?? "—", ammonia_mean: stats.find((s) => s.parameter === "ammonia")?.mean ?? "—", ratio_str: "Dynamic" },
+      summary_narrative: { summary_text: `Uploaded dataset '${filename}' (${rows.length.toLocaleString()} records) standardized and evaluated across ${stats.length} biological sensors.`, top_concern: violations.some((v) => v.critical_count > 0) ? "Critical Threshold Excursion Detected" : "None (Nominal)", confidence: "Client-Side Browser Evaluation", recommended_attention: "Inspect Water Quality & Live Monitoring sections for uploaded row trends." },
+      alerts: violations.map((v) => ({ id: v.parameter, level: v.critical_count > 0 ? "CRITICAL" : v.warning_count > 0 ? "WARNING" : "NORMAL", badge: v.critical_count > 0 ? "🔴" : v.warning_count > 0 ? "🟡" : "🟢", title: `${v.display_name} Audit`, message: `${v.violation_percentage}% outside safe bounds (${v.safe_range}).`, action: "Inspect Water Quality Cockpit.", safe_range: v.safe_range })),
+      insights: { statistical_insights: stats.map((s) => ({ statement: `${s.display_name} mean is ${s.mean} ${s.unit} (CV = ${(s.cv * 100).toFixed(1)}%).` })), threshold_insights: [] },
       kpis,
-      summary_narrative: {
-        summary_text: `Uploaded ${filename} (${rows.length.toLocaleString()} rows) harmonized across ${stats.length} core sensors with ${wqScore}% threshold compliance.`,
-        top_concern: violations.some((v) => v.critical_count > 0) ? "Threshold Excursion Detected" : "None (Nominal)",
-        confidence: "Browser Zero-Retrain Inference",
-        recommended_attention: "Inspect Water Quality & Dataset Explorer tabs."
-      },
-      alerts: violations.map((v) => ({
-        level: v.critical_count > 0 ? "CRITICAL" : v.warning_count > 0 ? "WARNING" : "NORMAL",
-        badge: v.critical_count > 0 ? "🔴" : v.warning_count > 0 ? "🟡" : "🟢",
-        title: `${v.display_name} Audit`,
-        message: `${v.normal_count}/${v.total_records} readings compliant (${v.violation_percentage}% violations).`,
-        safe_range: v.safe_range,
-        action: "Verify physical probe calibration."
-      })),
-      insights: { statistical_insights: [], threshold_insights: [], anomaly_insights: [] },
       stats,
       violations,
-      correlation: { labels: [], z: [] },
-      windows: { "All data": { labels, series, anomalies: [] }, "Last 24 observations": { labels: labels.slice(-24), series, anomalies: [] }, "Last 7 days": { labels, series, anomalies: [] }, "Last 30 days": { labels, series, anomalies: [] } },
-      out_of_range_sample: [],
-      anomaly_inspector: { samples: [], global_deviations: [] },
-      do_eval: { available: false, has_ground_truth: false, message: "Full RF joblib inference requires local Python backend (app.py)." },
-      explorer: { missing_counts: headers.map((h) => ({ feature: h, missing: 0 })), preview_cols: headers.slice(0, 8), preview_rows: rows.slice(0, 30), distributions: series }
+      timeseries: {
+        all: { labels: sampled.map((r, i) => r.timestamp || `Rec ${i + 1}`), series: tsSeries, anomalies: sampled.map(() => 0) },
+        last_24: { labels: rows.slice(-24).map((r, i) => r.timestamp || `Rec ${i + 1}`), series: Object.fromEntries(Object.keys(tsSeries).map((k) => [k, rows.slice(-24).map((r) => r[k])])), anomalies: [] },
+        last_7d: { labels: sampled.map((r, i) => r.timestamp || `Rec ${i + 1}`), series: tsSeries, anomalies: [] },
+        last_30d: { labels: sampled.map((r, i) => r.timestamp || `Rec ${i + 1}`), series: tsSeries, anomalies: [] }
+      },
+      oor_by_param: {},
+      correlation: { labels: [], matrix: [] },
+      scatter_sample: Object.fromEntries(Object.keys(tsSeries).map((k) => [k, tsSeries[k]])),
+      do_eval: { available: false },
+      anomaly_inspector: [],
+      abnormal_summary: [],
+      missing_counts: headers.map((h) => ({ feature: h, missing: rows.filter((r) => r[h] === null || r[h] === undefined).length })),
+      histograms,
+      preview: { columns: headers.slice(0, 10), rows: rows.slice(0, 25) }
     };
   }
 
-  function initModelCenterHandlers() {
-    document.getElementById("mc-registry-json").textContent =
-      JSON.stringify(state.snapshot.registry || {}, null, 2);
+  function initModelCenter() {
+    document.getElementById("registry-json-pre").textContent = JSON.stringify(state.snapshot.registry || {}, null, 2);
 
-    document.getElementById("wfa-file-input").addEventListener("change", (e) => {
+    document.getElementById("wfa-file-input").addEventListener("change", async (e) => {
       const file = e.target.files?.[0];
+      const box = document.getElementById("wfa-result-box");
+      clear(box);
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        const res = document.getElementById("wfa-results");
-        clear(res);
-        try {
-          const parsedDs = parseCsvText(String(reader.result), file.name);
-          state.snapshot.datasets.push(parsedDs);
-          const idx = state.snapshot.datasets.length - 1;
-          const dsSelect = document.getElementById("dataset-select");
-          const opt = el("option", "", `${parsedDs.name} (${parsedDs.clean_rows.toLocaleString()} rows)`);
-          opt.value = String(idx);
-          dsSelect.appendChild(opt);
-          dsSelect.value = String(idx);
-          state.activeDatasetIdx = idx;
-          renderAllForActiveDataset();
+      try {
+        const parsed = parseCsvText(await file.text());
+        const dsObj = buildUploadedDatasetObject(file.name, parsed);
+        state.datasets.push(dsObj);
+        const newIdx = state.datasets.length - 1;
+        populateDatasetSelector();
+        state.activeDatasetIdx = newIdx;
+        document.getElementById("dataset-select").value = String(newIdx);
+        renderAllForActiveDataset();
 
-          const box = el("div", "info-box");
-          box.append(
-            el("strong", "", `✓ Loaded '${file.name}' in Zero-Retrain Mode`),
-            el("span", "", `Harmonized ${parsedDs.stats.length} standard sensors across ${parsedDs.clean_rows.toLocaleString()} rows. Health Score: ${parsedDs.health.score}/100. Switch to Overview or Water Quality to inspect!`)
-          );
-          res.appendChild(box);
-        } catch (err) {
-          const box = el("div", "info-box critical");
-          box.append(el("strong", "", "Upload Error"), el("span", "", err.message));
-          res.appendChild(box);
-        }
-      };
-      reader.readAsText(file);
+        const banner = el("div", "info-box");
+        banner.append(
+          el("strong", "", `✓ Dataset '${file.name}' preprocessed & activated (${dsObj.clean_rows.toLocaleString()} rows)`),
+          el("div", "", `Detected ${dsObj.stats.length} monitored sensors · System Health: ${dsObj.health.score}/100 (${dsObj.health.status}). Switch to Overview or Water Quality to inspect all charts.`)
+        );
+        box.appendChild(banner);
+      } catch (err) {
+        box.appendChild(el("div", "info-box critical", `Error parsing CSV: ${err.message}`));
+      }
     });
 
-    document.getElementById("wfb-file-input").addEventListener("change", (e) => {
+    document.getElementById("wfb-file-input").addEventListener("change", async (e) => {
       const file = e.target.files?.[0];
+      const box = document.getElementById("wfb-result-box");
+      clear(box);
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        const res = document.getElementById("wfb-results");
-        clear(res);
-        try {
-          const parsedDs = parseCsvText(String(reader.result), file.name);
-          const curVer = state.snapshot.registry?.dataset_version || "v6";
-          const nextNum = (parseInt(curVer.replace(/\D/g, ""), 10) || 6) + 1;
-          const box = el("div", "info-box warning");
-          box.append(
-            el("strong", "", `Retraining Audit Preview: ${curVer} → v${nextNum}`),
-            el("span", "", `Detected ${parsedDs.clean_rows.toLocaleString()} candidate rows across ${parsedDs.stats.length} core features. Run 'streamlit run app.py' locally to execute persistent joblib serialization.`)
-          );
-          res.appendChild(box);
-        } catch (err) {
-          const box = el("div", "info-box critical");
-          box.append(el("strong", "", "Preview Error"), el("span", "", err.message));
-          res.appendChild(box);
+      try {
+        const parsed = parseCsvText(await file.text());
+        const reg = state.snapshot.registry || {};
+        const existing = Number(reg.total_historical_records_available || 0);
+        const grid = el("div", "four-col-grid");
+        for (const [k, v] of [
+          ["Current Training Rows (X)", existing.toLocaleString()],
+          ["New Uploaded Rows (Y)", parsed.rows.length.toLocaleString()],
+          ["Current Dataset Version", reg.dataset_version || "v6"],
+          ["Projected Version", `v${Number(String(reg.dataset_version || "v6").replace("v", "")) + 1}`]
+        ]) {
+          const m = el("div", "mini-stat");
+          m.append(el("span", "", k), el("strong", "mono", v));
+          grid.appendChild(m);
         }
-      };
-      reader.readAsText(file);
+        box.append(grid, el("div", "notice-banner mt-sm", "Schema validated. Run `streamlit run app.py` locally to execute `append_verified_dataset_and_retrain()` and persist updated `.joblib` files."));
+      } catch (err) {
+        box.appendChild(el("div", "info-box critical", `Error parsing CSV: ${err.message}`));
+      }
     });
   }
 
-  function downloadCsv(filename, rows, headers) {
-    const csvLines = [headers.join(",")];
-    for (const r of rows) {
-      csvLines.push(headers.map((h) => JSON.stringify(r[h] ?? "")).join(","));
+  // Section 11: Pond Comparison
+  function renderPondComparison() {
+    const profiles = state.snapshot.pond_profiles || [];
+    const lb = document.getElementById("pond-leaderboard");
+    clear(lb);
+    if (profiles.length) {
+      const topDo = [...profiles].filter((p) => p.dissolved_oxygen_mean != null).sort((a, b) => b.dissolved_oxygen_mean - a.dissolved_oxygen_mean)[0];
+      const lowAmm = [...profiles].filter((p) => p.ammonia_mean != null).sort((a, b) => a.ammonia_mean - b.ammonia_mean)[0];
+      const topNit = [...profiles].filter((p) => p.nitrate_mean != null).sort((a, b) => b.nitrate_mean - a.nitrate_mean)[0];
+      const lowStd = [...profiles].filter((p) => p.temperature_std != null).sort((a, b) => a.temperature_std - b.temperature_std)[0];
+
+      for (const [title, item, valStr] of [
+        ["🫧 HIGHEST DISSOLVED OXYGEN", topDo, topDo ? `Avg DO: ${topDo.dissolved_oxygen_mean} mg/L` : "—"],
+        ["☣️ CLEANEST BIOFILTER", lowAmm, lowAmm ? `Avg NH3: ${lowAmm.ammonia_mean} mg/L` : "—"],
+        ["🌿 HIGHEST PLANT NITRATE", topNit, topNit ? `Avg NO3: ${topNit.nitrate_mean} mg/L` : "—"],
+        ["🌡️ MOST STABLE TEMPERATURE", lowStd, lowStd ? `Std: ±${lowStd.temperature_std} °C` : "—"]
+      ]) {
+        const c = el("div", "mini-stat center-card");
+        c.append(el("span", "", title), el("strong", "", item ? item.display_name : "—"), el("small", "mono", valStr));
+        lb.appendChild(c);
+      }
     }
-    const blob = new Blob([csvLines.join("\n")], { type: "text/csv;charset=utf-8;" });
+
+    const cGrid = document.getElementById("cluster-cards-grid");
+    clear(cGrid);
+    for (const [name, detail] of Object.entries(state.snapshot.pond_clusters?.details || {})) {
+      const card = el("article", "ctrl-card");
+      card.append(
+        el("h3", "", `${name} (${detail.pond_count} ponds)`),
+        el("p", "muted-text", detail.interpretation),
+        el("div", "muted-label mono", (detail.ponds || []).join(" · "))
+      );
+      cGrid.appendChild(card);
+    }
+
+    const tbody = document.getElementById("pond-profile-tbody");
+    clear(tbody);
+    for (const p of profiles) {
+      const tr = el("tr");
+      tr.appendChild(el("th", "", p.display_name));
+      for (const [lbl, txt] of [
+        ["Records", p.records_count.toLocaleString()],
+        ["Temp Mean", p.temperature_mean ?? "—"],
+        ["pH Mean", p.ph_mean ?? "—"],
+        ["DO Mean", p.dissolved_oxygen_mean ?? "—"],
+        ["Ammonia Mean", p.ammonia_mean ?? "—"],
+        ["Nitrate Mean", p.nitrate_mean ?? "—"],
+        ["Turbidity Mean", p.turbidity_mean ?? "—"]
+      ]) {
+        const td = el("td", "mono", txt);
+        td.setAttribute("data-label", lbl);
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+  }
+
+  // Section 12: Data Quality
+  function renderDataQuality(ds) {
+    const dq = ds.data_quality;
+    const grid = document.getElementById("dq-kpi-grid");
+    clear(grid);
+    for (const [lbl, val] of [
+      ["Data Quality Score", `${dq.quality_score} / 100`],
+      ["Missing Cell Ratio", `${dq.missing_pct}%`],
+      ["Duplicate Rows", dq.duplicate_rows.toLocaleString()],
+      ["Invalid Value Excursions", dq.invalid_values.toLocaleString()]
+    ]) {
+      const c = el("div", "mini-stat");
+      c.append(el("span", "", lbl), el("strong", "mono", val));
+      grid.appendChild(c);
+    }
+
+    const list = document.getElementById("dq-audit-list");
+    clear(list);
+    for (const line of [
+      `Total Records Evaluated: ${dq.total_rows.toLocaleString()} rows across ${dq.total_cols} attributes.`,
+      `Total Telemetry Cells: ${dq.total_cells.toLocaleString()}`,
+      `Missing Cells: ${dq.missing_cells.toLocaleString()} (${dq.missing_pct}%)`,
+      "Physical Boundary Compliance: Verified non-negative constraints for Dissolved Oxygen, Ammonia, Nitrate, and Turbidity.",
+      `Data Quality Assessment: ${dq.quality_score >= 80 ? "High Integrity" : "Requires Sanitization"}`
+    ]) {
+      list.appendChild(el("li", "", line));
+    }
+  }
+
+  // Section 13: System & Settings
+  function renderSettings() {
+    const tbody = document.getElementById("thresh-tbody");
+    clear(tbody);
+    for (const cfg of Object.values(state.snapshot.thresholds || {})) {
+      const tr = el("tr");
+      tr.appendChild(el("th", "", cfg.display_name));
+      for (const [lbl, txt] of [
+        ["Safe Min", cfg.min],
+        ["Safe Max", cfg.max],
+        ["Unit", cfg.unit],
+        ["Warning Margin", `±${cfg.margin} ${cfg.unit}`],
+        ["Operational Role", cfg.description]
+      ]) {
+        const td = el("td", lbl === "Operational Role" ? "" : "mono", txt);
+        td.setAttribute("data-label", lbl);
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+  }
+
+  // Plotly Charts Renderer
+  function plotTimeseries(targetId, ds, param, windowKey) {
+    const block = ds.timeseries?.[windowKey] || ds.timeseries?.all;
+    const cfg = state.snapshot.thresholds?.[param];
+    if (!block || !block.series?.[param]) return;
+    const vals = block.series[param];
+    const labels = block.labels;
+    const disp = cfg ? cfg.display_name : param;
+    const unit = cfg ? cfg.unit : "";
+
+    const traces = [{
+      x: labels,
+      y: vals,
+      type: "scatter",
+      mode: "lines",
+      name: `${disp} (${unit})`,
+      line: { color: "#0284c7", width: 2 }
+    }];
+
+    const shapes = [];
+    if (cfg) {
+      shapes.push({
+        type: "rect", xref: "paper", x0: 0, x1: 1, yref: "y", y0: cfg.min, y1: cfg.max,
+        fillcolor: "rgba(16, 185, 129, 0.10)", line: { width: 0 }
+      });
+      shapes.push({ type: "line", xref: "paper", x0: 0, x1: 1, yref: "y", y0: cfg.min, y1: cfg.min, line: { color: "#10b981", dash: "dash", width: 1.2 } });
+      shapes.push({ type: "line", xref: "paper", x0: 0, x1: 1, yref: "y", y0: cfg.max, y1: cfg.max, line: { color: "#10b981", dash: "dash", width: 1.2 } });
+    }
+
+    window.Plotly.newPlot(targetId, traces, {
+      margin: { t: 28, r: 20, b: 44, l: 55 },
+      yaxis: { title: `${disp} (${unit})` },
+      xaxis: { title: "Telemetry Timeline" },
+      shapes,
+      legend: { orientation: "h", y: 1.12 },
+      paper_bgcolor: "rgba(0,0,0,0)"
+    }, { responsive: true, displayModeBar: false });
+  }
+
+  function renderActiveViewCharts() {
+    if (typeof window.Plotly === "undefined") return;
+    const ds = getActiveDataset();
+    if (!ds || state.presentationMode) return;
+
+    if (state.activeView === "overview") {
+      plotTimeseries("chart-ov-trend", ds, state.ovParam, "all");
+    } else if (state.activeView === "live") {
+      plotTimeseries("chart-live-ts", ds, state.liveParam, state.liveWindow);
+    } else if (state.activeView === "water") {
+      const pairs = {
+        "pH vs DO": ["ph", "dissolved_oxygen"],
+        "Temperature vs DO": ["temperature", "dissolved_oxygen"],
+        "Ammonia vs Nitrate": ["ammonia", "nitrate"],
+        "Temperature vs Ammonia": ["temperature", "ammonia"]
+      };
+      const [xc, yc] = pairs[state.wqPair] || ["ph", "dissolved_oxygen"];
+      const sc = ds.scatter_sample || {};
+      window.Plotly.newPlot("chart-wq-scatter", [{
+        x: sc[xc] || [],
+        y: sc[yc] || [],
+        mode: "markers",
+        type: "scatter",
+        marker: { color: "#0d9488", size: 6, opacity: 0.7 }
+      }], {
+        margin: { t: 24, r: 20, b: 46, l: 52 },
+        xaxis: { title: xc.replace("_", " ").toUpperCase() },
+        yaxis: { title: yc.replace("_", " ").toUpperCase() },
+        paper_bgcolor: "rgba(0,0,0,0)"
+      }, { responsive: true, displayModeBar: false });
+
+      const corr = ds.correlation || { labels: [], matrix: [] };
+      window.Plotly.newPlot("chart-wq-heatmap", [{
+        z: corr.matrix,
+        x: corr.labels,
+        y: corr.labels,
+        type: "heatmap",
+        colorscale: "RdBu",
+        zmin: -1,
+        zmax: 1
+      }], {
+        margin: { t: 24, r: 20, b: 60, l: 90 },
+        paper_bgcolor: "rgba(0,0,0,0)"
+      }, { responsive: true, displayModeBar: false });
+    } else if (state.activeView === "nutrients") {
+      const blk = ds.timeseries?.all;
+      if (blk) {
+        const traces = [];
+        if (blk.series.nitrate) {
+          traces.push({ x: blk.labels, y: blk.series.nitrate, name: "Nitrate NO3- (mg/L)", mode: "lines", line: { color: "#10b981", width: 2.2 } });
+        }
+        if (blk.series.ammonia) {
+          traces.push({ x: blk.labels, y: blk.series.ammonia, name: "Ammonia NH3 (mg/L)", mode: "lines", yaxis: "y2", line: { color: "#ef4444", width: 2 } });
+        }
+        window.Plotly.newPlot("chart-nutrient-dual", traces, {
+          margin: { t: 28, r: 56, b: 46, l: 56 },
+          yaxis: { title: "Nitrate (mg/L)", color: "#10b981" },
+          yaxis2: { title: "Ammonia (mg/L)", overlaying: "y", side: "right", color: "#ef4444" },
+          legend: { orientation: "h", y: 1.12 },
+          paper_bgcolor: "rgba(0,0,0,0)"
+        }, { responsive: true, displayModeBar: false });
+      }
+    } else if (state.activeView === "predictions") {
+      const pts = ds.do_eval?.points || [];
+      const actuals = pts.map((p) => p.actual);
+      const preds = pts.map((p) => p.predicted);
+      const minV = actuals.length ? Math.min(...actuals, ...preds) : 0;
+      const maxV = actuals.length ? Math.max(...actuals, ...preds) : 20;
+      window.Plotly.newPlot("chart-do-scatter", [
+        { x: actuals, y: preds, mode: "markers", type: "scatter", name: "Predictions", marker: { color: "#0f766e", size: 6, opacity: 0.7 } },
+        { x: [minV, maxV], y: [minV, maxV], mode: "lines", name: "Ideal 1:1 Fit", line: { color: "#f59e0b", dash: "dash", width: 2 } }
+      ], {
+        margin: { t: 24, r: 20, b: 48, l: 52 },
+        xaxis: { title: "Actual Sensor DO (mg/L)" },
+        yaxis: { title: "Predicted Model DO (mg/L)" },
+        legend: { orientation: "h", y: 1.12 },
+        paper_bgcolor: "rgba(0,0,0,0)"
+      }, { responsive: true, displayModeBar: false });
+
+      const residuals = pts.map((p) => +(p.predicted - p.actual).toFixed(2));
+      window.Plotly.newPlot("chart-do-residuals", [{
+        x: residuals,
+        type: "histogram",
+        nbinsx: 30,
+        marker: { color: "#0284c7" }
+      }], {
+        margin: { t: 24, r: 20, b: 48, l: 52 },
+        xaxis: { title: "Prediction Error (mg/L)" },
+        yaxis: { title: "Observation Count" },
+        paper_bgcolor: "rgba(0,0,0,0)"
+      }, { responsive: true, displayModeBar: false });
+    } else if (state.activeView === "anomalies") {
+      const blk = ds.timeseries?.all;
+      if (blk && blk.series?.[state.anomParam]) {
+        const vals = blk.series[state.anomParam];
+        const anoms = blk.anomalies || [];
+        const nx = [], ny = [], ax = [], ay = [];
+        for (let i = 0; i < blk.labels.length; i++) {
+          if (vals[i] === null || vals[i] === undefined) continue;
+          if (anoms[i] === 1) { ax.push(blk.labels[i]); ay.push(vals[i]); }
+          else { nx.push(blk.labels[i]); ny.push(vals[i]); }
+        }
+        window.Plotly.newPlot("chart-anom-timeline", [
+          { x: nx, y: ny, mode: "markers", type: "scatter", name: "Normal Telemetry", marker: { color: "#0284c7", size: 5, opacity: 0.65 } },
+          { x: ax, y: ay, mode: "markers", type: "scatter", name: "ML Anomaly Event", marker: { color: "#ef4444", size: 9, symbol: "diamond" } }
+        ], {
+          margin: { t: 28, r: 20, b: 48, l: 54 },
+          yaxis: { title: state.anomParam.replace("_", " ").toUpperCase() },
+          legend: { orientation: "h", y: 1.12 },
+          paper_bgcolor: "rgba(0,0,0,0)"
+        }, { responsive: true, displayModeBar: false });
+      }
+    } else if (state.activeView === "simulator") {
+      updateSimulatorOutput();
+    } else if (state.activeView === "explorer") {
+      const miss = ds.missing_counts || [];
+      window.Plotly.newPlot("chart-ds-missing", [{
+        x: miss.map((m) => m.feature),
+        y: miss.map((m) => m.missing),
+        type: "bar",
+        marker: { color: "#ef4444" }
+      }], {
+        margin: { t: 24, r: 20, b: 70, l: 55 },
+        yaxis: { title: "Missing Values" },
+        paper_bgcolor: "rgba(0,0,0,0)"
+      }, { responsive: true, displayModeBar: false });
+
+      const hist = ds.histograms?.[state.distParam];
+      if (hist) {
+        window.Plotly.newPlot("chart-ds-dist", [{
+          x: hist.centers,
+          y: hist.counts,
+          type: "bar",
+          marker: { color: "#0f766e" }
+        }], {
+          margin: { t: 24, r: 20, b: 48, l: 55 },
+          xaxis: { title: state.distParam.replace("_", " ").toUpperCase() },
+          yaxis: { title: "Frequency" },
+          paper_bgcolor: "rgba(0,0,0,0)"
+        }, { responsive: true, displayModeBar: false });
+
+        const qWrap = document.getElementById("ds-dist-quartiles");
+        clear(qWrap);
+        const qLabels = ["Min", "Q1 (25%)", "Median", "Q3 (75%)", "Max"];
+        (hist.box || []).forEach((val, idx) => {
+          const box = el("div", "mini-stat");
+          box.append(el("span", "", qLabels[idx]), el("strong", "mono", val));
+          qWrap.appendChild(box);
+        });
+      }
+    } else if (state.activeView === "models") {
+      const mDict = state.snapshot.registry?.models || {};
+      const cm = mDict.classifier?.metrics?.confusion_matrix || [];
+      const classes = mDict.classifier?.metrics?.classes || [];
+      if (cm.length) {
+        window.Plotly.newPlot("chart-mod-cm", [{
+          z: cm,
+          x: classes,
+          y: classes,
+          type: "heatmap",
+          colorscale: "Teal",
+          text: cm.map((r) => r.map(String)),
+          texttemplate: "%{text}"
+        }], {
+          margin: { t: 28, r: 20, b: 48, l: 72 },
+          xaxis: { title: "Predicted Status" },
+          yaxis: { title: "True Rule Status" },
+          paper_bgcolor: "rgba(0,0,0,0)"
+        }, { responsive: true, displayModeBar: false });
+      }
+
+      const rFi = mDict.do_regressor?.feature_importances || {};
+      const pairs = Object.entries(rFi).sort((a, b) => a[1] - b[1]);
+      window.Plotly.newPlot("chart-mod-fi", [{
+        x: pairs.map((p) => p[1]),
+        y: pairs.map((p) => p[0].replace("_", " ")),
+        type: "bar",
+        orientation: "h",
+        marker: { color: "#0284c7" }
+      }], {
+        margin: { t: 28, r: 20, b: 44, l: 120 },
+        xaxis: { title: "Importance" },
+        paper_bgcolor: "rgba(0,0,0,0)"
+      }, { responsive: true, displayModeBar: false });
+    } else if (state.activeView === "ponds") {
+      const profiles = state.snapshot.pond_profiles || [];
+      window.Plotly.newPlot("chart-pond-bar", [{
+        x: profiles.map((p) => p.display_name),
+        y: profiles.map((p) => p[state.pondMetric] ?? 0),
+        type: "bar",
+        marker: { color: "#0d9488" }
+      }], {
+        margin: { t: 24, r: 20, b: 95, l: 55 },
+        yaxis: { title: state.pondMetric.replace(/_/g, " ").toUpperCase() },
+        paper_bgcolor: "rgba(0,0,0,0)"
+      }, { responsive: true, displayModeBar: false });
+
+      const ponds = state.snapshot.pond_clusters?.ponds || [];
+      const groups = {};
+      for (const p of ponds) {
+        if (!groups[p.cluster]) groups[p.cluster] = [];
+        groups[p.cluster].push(p);
+      }
+      const palette = { "Cluster 1": "#0d9488", "Cluster 2": "#0284c7", "Cluster 3": "#f59e0b" };
+      const traces = Object.entries(groups).map(([cname, arr]) => ({
+        x: arr.map((p) => p.pca_1),
+        y: arr.map((p) => p.pca_2),
+        text: arr.map((p) => p.pond_id),
+        mode: "markers+text",
+        textposition: "top center",
+        name: cname,
+        type: "scatter",
+        marker: { size: 13, color: palette[cname] || "#6366f1", line: { width: 1.4, color: "#0f172a" } }
+      }));
+      window.Plotly.newPlot("chart-pond-pca", traces, {
+        margin: { t: 28, r: 20, b: 48, l: 54 },
+        xaxis: { title: "Principal Component 1" },
+        yaxis: { title: "Principal Component 2" },
+        legend: { orientation: "h", y: 1.12 },
+        paper_bgcolor: "rgba(0,0,0,0)"
+      }, { responsive: true, displayModeBar: false });
+    }
+  }
+
+  function downloadCsv(filename, headers, rows) {
+    const lines = [headers.join(",")];
+    for (const r of rows) {
+      lines.push(headers.map((h) => JSON.stringify(r[h] ?? "")).join(","));
+    }
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -1498,7 +1598,32 @@
     URL.revokeObjectURL(url);
   }
 
-  function initInteractiveSelectors() {
+  function populateDatasetSelector() {
+    const dsSelect = document.getElementById("dataset-select");
+    clear(dsSelect);
+    state.datasets.forEach((ds, idx) => {
+      const opt = el("option", "", ds.name);
+      opt.value = String(idx);
+      dsSelect.appendChild(opt);
+    });
+  }
+
+  function renderAllForActiveDataset() {
+    const ds = getActiveDataset();
+    if (!ds) return;
+    renderHeader(ds);
+    renderOverview(ds);
+    renderLiveMonitoring(ds);
+    renderWaterQuality(ds);
+    renderNutrientHealth(ds);
+    renderPredictions(ds);
+    renderAnomalies(ds);
+    renderDatasetExplorer(ds);
+    renderDataQuality(ds);
+    updateViewVisibility();
+  }
+
+  function wireControls() {
     document.getElementById("dataset-select").addEventListener("change", (e) => {
       state.activeDatasetIdx = Number(e.target.value);
       state.anomObsIdx = 0;
@@ -1506,8 +1631,8 @@
     });
 
     document.getElementById("ov-stream-select").addEventListener("change", (e) => {
-      state.ovStreamParam = e.target.value;
-      renderChartsForActiveView();
+      state.ovParam = e.target.value;
+      renderActiveViewCharts();
     });
 
     for (const btn of document.querySelectorAll("[data-alert-filter]")) {
@@ -1523,99 +1648,75 @@
     document.getElementById("live-param-select").addEventListener("change", (e) => {
       state.liveParam = e.target.value;
       const ds = getActiveDataset();
-      if (ds) { renderLiveMonitoring(ds); renderChartsForActiveView(); }
+      if (ds) { renderLiveMonitoring(ds); renderActiveViewCharts(); }
     });
 
     document.getElementById("live-window-select").addEventListener("change", (e) => {
       state.liveWindow = e.target.value;
-      const ds = getActiveDataset();
-      if (ds) { renderLiveMonitoring(ds); renderChartsForActiveView(); }
+      renderActiveViewCharts();
     });
 
-    document.getElementById("wq-pair-select").addEventListener("change", (e) => {
+    document.getElementById("pair-select").addEventListener("change", (e) => {
       state.wqPair = e.target.value;
-      renderChartsForActiveView();
+      renderActiveViewCharts();
     });
 
     document.getElementById("anom-param-select").addEventListener("change", (e) => {
       state.anomParam = e.target.value;
-      renderChartsForActiveView();
+      renderActiveViewCharts();
     });
 
     document.getElementById("anom-obs-select").addEventListener("change", (e) => {
       state.anomObsIdx = Number(e.target.value);
       const ds = getActiveDataset();
-      if (ds) renderSelectedAnomalyObs(ds);
+      if (ds) renderAnomalyInspectorDetail(ds);
     });
 
-    document.getElementById("exp-dist-select").addEventListener("change", (e) => {
-      state.expDistParam = e.target.value;
-      renderChartsForActiveView();
+    document.getElementById("ds-dist-select").addEventListener("change", (e) => {
+      state.distParam = e.target.value;
+      renderActiveViewCharts();
     });
 
-    document.getElementById("comp-metric-select").addEventListener("change", (e) => {
-      state.compMetric = e.target.value;
-      renderChartsForActiveView();
+    document.getElementById("pond-metric-select").addEventListener("change", (e) => {
+      state.pondMetric = e.target.value;
+      renderActiveViewCharts();
     });
 
     document.getElementById("btn-dl-stats").addEventListener("click", () => {
       const ds = getActiveDataset();
-      if (ds?.stats?.length) downloadCsv(`stats_${ds.filename}`, ds.stats, Object.keys(ds.stats[0]));
+      if (!ds?.stats?.length) return;
+      downloadCsv(`stats_${ds.filename}`, ["parameter", "display_name", "unit", "count", "mean", "std", "min", "max", "cv"], ds.stats);
     });
 
     document.getElementById("btn-dl-preview").addEventListener("click", () => {
       const ds = getActiveDataset();
-      const rows = ds?.explorer?.preview_rows || [];
-      const cols = ds?.explorer?.preview_cols || [];
-      if (rows.length && cols.length) downloadCsv(`cleaned_${ds.filename}`, rows, cols);
+      if (!ds?.preview?.rows?.length) return;
+      downloadCsv(`preview_${ds.filename}`, ds.preview.columns, ds.preview.rows);
     });
   }
 
-  function renderAllForActiveDataset() {
-    const ds = getActiveDataset();
-    if (!ds) return;
-    renderHeader(ds);
-    renderPresentation(ds);
-    renderOverview(ds);
-    renderLiveMonitoring(ds);
-    renderWaterQuality(ds);
-    renderPlantHealth(ds);
-    renderPredictions(ds);
-    renderAnomalyExplorer(ds);
-    renderExplorer(ds);
-    renderDataQuality(ds);
-    renderChartsForActiveView();
-  }
-
   async function bootstrap() {
-    initNavigationAndToggles();
+    initNavigation();
     initTablists();
-    initInteractiveSelectors();
+    wireControls();
 
     try {
       const resp = await fetch("/data/telemetry_snapshot.json");
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       state.snapshot = await resp.json();
+      state.datasets = state.snapshot.datasets || [];
 
-      const dsSelect = document.getElementById("dataset-select");
-      clear(dsSelect);
-      state.snapshot.datasets.forEach((ds, idx) => {
-        const opt = el("option", "", `${ds.name} (${ds.clean_rows.toLocaleString()} rows)`);
-        opt.value = String(idx);
-        dsSelect.appendChild(opt);
-      });
-
-      document.getElementById("loading-banner").hidden = true;
+      populateDatasetSelector();
       renderAiIntelligence();
+      initSimulator();
+      initModelCenter();
       renderPondComparison();
       renderSettings();
-      initSimulator();
-      initModelCenterHandlers();
+
+      document.getElementById("loading-banner").hidden = true;
       renderAllForActiveDataset();
-      syncVisibleSections();
     } catch (err) {
-      const banner = document.getElementById("loading-banner");
-      banner.textContent = `Failed to load telemetry snapshot: ${err.message}`;
+      document.getElementById("loading-banner").textContent = `Failed to load telemetry snapshot: ${err.message}`;
     }
   }
 

@@ -105,11 +105,11 @@ Configured in [`config/thresholds.py`](config/thresholds.py):
 ├── requirements.txt                    # Python package dependencies
 ├── LICENSE                             # MIT License
 ├── README.md                           # Architecture, benchmarks & setup guide
-├── public/                             # Vercel-ready 13-view Control Center (HTML/CSS/JS + Plotly.js)
+├── public/                             # Vercel-ready interactive Control Center (HTML/CSS/JS + Plotly.js)
 │   ├── index.html
 │   ├── styles.css
 │   ├── app.js
-│   └── data/telemetry_snapshot.json    # Precomputed multi-pond telemetry & ML outputs (~1.1 MB)
+│   └── data/telemetry_snapshot.json    # Precomputed multi-pond telemetry & ML outputs (~943 KB)
 ├── scripts/
 │   └── export_vercel_data.py           # Re-generates public/data/telemetry_snapshot.json from CSVs & models
 ├── config/
